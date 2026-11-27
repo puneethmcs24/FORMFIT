@@ -931,18 +931,52 @@ def _local_coach_reply(message: str, user: dict, workouts: int, avg_form, ctx_st
         f"**your split**, **fitness score**, **supplements**, or **motivation**."
     )
 
+_GEMINI_MODEL_CACHE: Optional[str] = None
+
 async def _gemini_generate(payload: dict) -> str:
-    """Call Gemini generateContent using current free-tier Flash models."""
+    """Call Gemini generateContent, auto-discovering an available Flash model if needed."""
+    global _GEMINI_MODEL_CACHE
+    candidates = []
+    if _GEMINI_MODEL_CACHE:
+        candidates.append(_GEMINI_MODEL_CACHE)
+    candidates.extend([
+        "gemini-1.5-flash",
+        "gemini-1.5-flash-latest",
+        "gemini-2.5-flash",
+        "gemini-flash-latest",
+    ])
     last_err = None
     async with httpx.AsyncClient(timeout=30) as h:
-        for model in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        for model in candidates:
             r = await h.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}",
                 json=payload,
             )
             if r.status_code == 200:
+                _GEMINI_MODEL_CACHE = model
                 return r.json()["candidates"][0]["content"]["parts"][0]["text"]
             last_err = r
+            if r.status_code != 404:
+                break
+        # Auto-discover available models for this API key if hardcoded names 404'd
+        if last_err is not None and last_err.status_code == 404:
+            mr = await h.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}")
+            if mr.status_code == 200:
+                models = [
+                    m["name"].replace("models/", "")
+                    for m in mr.json().get("models", [])
+                    if "generateContent" in m.get("supportedGenerationMethods", [])
+                ]
+                flash = [m for m in models if "flash" in m.lower()] or models
+                for model in flash[:4]:
+                    r = await h.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}",
+                        json=payload,
+                    )
+                    if r.status_code == 200:
+                        _GEMINI_MODEL_CACHE = model
+                        return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    last_err = r
     last_err.raise_for_status()
     return ""
 
