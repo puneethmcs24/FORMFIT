@@ -956,10 +956,10 @@ async def _gemini_generate(payload: dict) -> str:
                 _GEMINI_MODEL_CACHE = model
                 return r.json()["candidates"][0]["content"]["parts"][0]["text"]
             last_err = r
-            if r.status_code != 404:
+            if r.status_code not in (404, 429, 500, 503):
                 break
-        # Auto-discover available models for this API key if hardcoded names 404'd
-        if last_err is not None and last_err.status_code == 404:
+        # Auto-discover available models for this API key if hardcoded names failed
+        if last_err is not None and last_err.status_code in (404, 429, 500, 503):
             mr = await h.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}")
             if mr.status_code == 200:
                 models = [
@@ -968,7 +968,7 @@ async def _gemini_generate(payload: dict) -> str:
                     if "generateContent" in m.get("supportedGenerationMethods", [])
                 ]
                 flash = [m for m in models if "flash" in m.lower()] or models
-                for model in flash[:4]:
+                for model in flash[:6]:
                     r = await h.post(
                         f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}",
                         json=payload,
