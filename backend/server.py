@@ -931,6 +931,21 @@ def _local_coach_reply(message: str, user: dict, workouts: int, avg_form, ctx_st
         f"**your split**, **fitness score**, **supplements**, or **motivation**."
     )
 
+async def _gemini_generate(payload: dict) -> str:
+    """Call Gemini generateContent using current free-tier Flash models."""
+    last_err = None
+    async with httpx.AsyncClient(timeout=30) as h:
+        for model in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+            r = await h.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}",
+                json=payload,
+            )
+            if r.status_code == 200:
+                return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            last_err = r
+    last_err.raise_for_status()
+    return ""
+
 @api.post("/coach/chat")
 async def coach_chat(body: ChatReq, user=Depends(get_user)):
     await db.coach_msgs.insert_one({
@@ -957,16 +972,10 @@ async def coach_chat(body: ChatReq, user=Depends(get_user)):
                     {"role": "model" if d["role"] == "assistant" else "user", "parts": [{"text": d["content"]}]}
                     for d in history_docs
                 ]
-                async with httpx.AsyncClient(timeout=30) as h:
-                    r = await h.post(
-                        f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_API_KEY}",
-                        json={
-                            "systemInstruction": {"parts": [{"text": system_prompt}]},
-                            "contents": gem_contents,
-                        },
-                    )
-                r.raise_for_status()
-                reply = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                reply = await _gemini_generate({
+                    "systemInstruction": {"parts": [{"text": system_prompt}]},
+                    "contents": gem_contents,
+                })
             except Exception:
                 logging.exception("Gemini coach error — falling back")
         if reply is None and EMERGENT_LLM_KEY and EMERGENT_LLM_KEY.startswith("sk-ant-"):
@@ -1095,21 +1104,15 @@ async def scan_food(body: FoodScanReq, user=Depends(get_user)):
         b64 = b64.split(",", 1)[1]
     try:
         if GEMINI_API_KEY:
-            async with httpx.AsyncClient(timeout=30) as h:
-                r = await h.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_API_KEY}",
-                    json={
-                        "contents": [{
-                            "role": "user",
-                            "parts": [
-                                {"text": FOOD_PROMPT + "\n\nAnalyze this food photo."},
-                                {"inlineData": {"mimeType": "image/jpeg", "data": b64}},
-                            ],
-                        }],
-                    },
-                )
-            r.raise_for_status()
-            text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            text = (await _gemini_generate({
+                "contents": [{
+                    "role": "user",
+                    "parts": [
+                        {"text": FOOD_PROMPT + "\n\nAnalyze this food photo."},
+                        {"inlineData": {"mimeType": "image/jpeg", "data": b64}},
+                    ],
+                }],
+            })).strip()
         else:
             async with httpx.AsyncClient(timeout=30) as h:
                 r = await h.post(
