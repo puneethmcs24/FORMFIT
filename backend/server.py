@@ -995,8 +995,9 @@ async def google_mobile_callback():
 <html>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Returning to FormFit...</title></head>
 <body style="background:#0B0B14;color:#F0F0FF;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
-  <div style="text-align:center;padding:24px;">
-    <p id="msg">Signing you in to FormFit...</p>
+  <div style="text-align:center;padding:24px;max-width:340px;">
+    <p id="msg" style="font-size:17px;margin-bottom:20px;">Signing you in to FormFit...</p>
+    <a id="btn" href="#" style="display:none;padding:14px 28px;border-radius:999px;background:linear-gradient(135deg,#22D3EE,#8B5CF6);color:#0B0B14;font-weight:700;text-decoration:none;font-size:16px;">Open FormFit</a>
   </div>
   <script>
     (function() {
@@ -1008,7 +1009,12 @@ async def google_mobile_callback():
       var allowed = /^(exp|exps|frontend|http|https):\\/\\//i.test(appRedirect);
       if (sid && allowed) {
         var sep = appRedirect.indexOf("?") >= 0 ? "&" : "?";
-        window.location.replace(appRedirect + sep + "session_id=" + encodeURIComponent(sid));
+        var target = appRedirect + sep + "session_id=" + encodeURIComponent(sid);
+        var btn = document.getElementById("btn");
+        btn.href = target;
+        btn.style.display = "inline-block";
+        document.getElementById("msg").textContent = "Google sign-in successful! Tap below if FormFit doesn't open automatically:";
+        setTimeout(function() { window.location.href = target; }, 150);
       } else {
         document.getElementById("msg").textContent = "Google sign-in could not complete. Please close this window and try again.";
       }

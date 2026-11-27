@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { Platform } from "react-native";
+import * as Linking from "expo-linking";
+import * as WebBrowser from "expo-web-browser";
 import { api, saveToken, clearToken, getToken } from "./api";
 
 type User = any;
@@ -53,9 +55,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setLoading(false); return;
         } catch (e) { console.warn("google-session err", e); }
       }
+      if (Platform.OS !== "web") {
+        const initialUrl = await Linking.getInitialURL();
+        const m = initialUrl?.match(/[#&?]session_id=([^&]+)/);
+        if (m?.[1]) {
+          try {
+            const res = await api.googleSession(decodeURIComponent(m[1]));
+            await saveToken(res.token); setUser(res.user);
+            setLoading(false); return;
+          } catch (e) { console.warn("initial google-session err", e); }
+        }
+      }
       await refresh();
       setLoading(false);
     })();
+
+    if (Platform.OS === "web") return;
+    const sub = Linking.addEventListener("url", async ({ url }) => {
+      const m = url.match(/[#&?]session_id=([^&]+)/);
+      if (!m?.[1]) return;
+      try {
+        try { await WebBrowser.dismissBrowser(); } catch {}
+        const res = await api.googleSession(decodeURIComponent(m[1]));
+        await saveToken(res.token);
+        setUser(res.user);
+      } catch (e) { console.warn("deeplink google-session err", e); }
+    });
+    return () => sub.remove();
   }, []);
 
   const login = async (email: string, password: string) => {
