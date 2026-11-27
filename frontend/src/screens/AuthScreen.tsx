@@ -43,9 +43,11 @@ export default function AuthScreen() {
         w.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirect)}`;
         return;
       }
-      // Mobile: open OAuth in in-app browser, capture session_id from redirect
+      // Mobile: route Emergent OAuth through our HTTPS backend callback, which redirects to the app deep link
       const redirectUrl = Linking.createURL("auth/callback");
-      const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+      const backendBase = process.env.EXPO_PUBLIC_BACKEND_URL || "";
+      const callbackUrl = `${backendBase}/api/auth/google-mobile-callback?app_redirect=${encodeURIComponent(redirectUrl)}`;
+      const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(callbackUrl)}`;
       const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
       if (result.type === "success" && result.url) {
         const parsed = Linking.parse(result.url);

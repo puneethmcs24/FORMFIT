@@ -1,4 +1,5 @@
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, Header
+from fastapi.responses import HTMLResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -987,6 +988,35 @@ async def coach_history(session_id: str, user=Depends(get_user)):
     return msgs
 
 # ----- Google OAuth (Emergent-managed) -----
+@api.get("/auth/google-mobile-callback", response_class=HTMLResponse)
+async def google_mobile_callback():
+    """Bridge Emergent OAuth HTTPS redirect back to the mobile app deep link."""
+    return """<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Returning to FormFit...</title></head>
+<body style="background:#0B0B14;color:#F0F0FF;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
+  <div style="text-align:center;padding:24px;">
+    <p id="msg">Signing you in to FormFit...</p>
+  </div>
+  <script>
+    (function() {
+      var search = new URLSearchParams(window.location.search);
+      var hashStr = (window.location.hash || "").replace(/^#/, "");
+      var hash = new URLSearchParams(hashStr);
+      var sid = search.get("session_id") || hash.get("session_id");
+      var appRedirect = search.get("app_redirect") || "frontend://auth/callback";
+      var allowed = /^(exp|exps|frontend|http|https):\\/\\//i.test(appRedirect);
+      if (sid && allowed) {
+        var sep = appRedirect.indexOf("?") >= 0 ? "&" : "?";
+        window.location.replace(appRedirect + sep + "session_id=" + encodeURIComponent(sid));
+      } else {
+        document.getElementById("msg").textContent = "Google sign-in could not complete. Please close this window and try again.";
+      }
+    })();
+  </script>
+</body>
+</html>"""
+
 @api.post("/auth/google-session")
 async def google_session(body: GoogleSessionReq):
     """Exchange emergent session_id for our JWT token + user."""
