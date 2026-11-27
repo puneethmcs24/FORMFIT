@@ -24,6 +24,7 @@ db = client[os.environ["DB_NAME"]]
 
 JWT_SECRET = os.environ.get("JWT_SECRET", "dev-secret")
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 
 app = FastAPI()
 api = APIRouter(prefix="/api")
@@ -942,35 +943,54 @@ async def coach_chat(body: ChatReq, user=Depends(get_user)):
     avg_form = round(sum(f.get("avg_score", 0) for f in forms) / len(forms), 1) if forms else None
     ctx_str = await _coach_context(user)
 
-    # Try real Anthropic API only if key looks valid (starts with sk-ant-)
+    # Try Gemini API first if GEMINI_API_KEY is configured, else Anthropic
     reply = None
-    if EMERGENT_LLM_KEY and EMERGENT_LLM_KEY.startswith("sk-ant-"):
+    if GEMINI_API_KEY or (EMERGENT_LLM_KEY and EMERGENT_LLM_KEY.startswith("sk-ant-")):
         history_docs = await db.coach_msgs.find(
             {"user_id": user["id"], "session_id": body.session_id},
             {"_id": 0, "role": 1, "content": 1}
         ).sort("ts", 1).to_list(20)
-        messages = [{"role": d["role"], "content": d["content"]} for d in history_docs]
         system_prompt = COACH_SYSTEM + "\n\nUSER CONTEXT:\n" + ctx_str
-        try:
-            async with httpx.AsyncClient(timeout=30) as h:
-                r = await h.post(
-                    "https://api.anthropic.com/v1/messages",
-                    headers={
-                        "x-api-key": EMERGENT_LLM_KEY,
-                        "anthropic-version": "2023-06-01",
-                        "content-type": "application/json",
-                    },
-                    json={
-                        "model": "claude-sonnet-4-6",
-                        "max_tokens": 1024,
-                        "system": system_prompt,
-                        "messages": messages,
-                    },
-                )
-            r.raise_for_status()
-            reply = r.json()["content"][0]["text"]
-        except Exception:
-            logging.exception("LLM error — falling back to local coach")
+        if GEMINI_API_KEY:
+            try:
+                gem_contents = [
+                    {"role": "model" if d["role"] == "assistant" else "user", "parts": [{"text": d["content"]}]}
+                    for d in history_docs
+                ]
+                async with httpx.AsyncClient(timeout=30) as h:
+                    r = await h.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_API_KEY}",
+                        json={
+                            "systemInstruction": {"parts": [{"text": system_prompt}]},
+                            "contents": gem_contents,
+                        },
+                    )
+                r.raise_for_status()
+                reply = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            except Exception:
+                logging.exception("Gemini coach error — falling back")
+        if reply is None and EMERGENT_LLM_KEY and EMERGENT_LLM_KEY.startswith("sk-ant-"):
+            messages = [{"role": d["role"], "content": d["content"]} for d in history_docs]
+            try:
+                async with httpx.AsyncClient(timeout=30) as h:
+                    r = await h.post(
+                        "https://api.anthropic.com/v1/messages",
+                        headers={
+                            "x-api-key": EMERGENT_LLM_KEY,
+                            "anthropic-version": "2023-06-01",
+                            "content-type": "application/json",
+                        },
+                        json={
+                            "model": "claude-sonnet-4-6",
+                            "max_tokens": 1024,
+                            "system": system_prompt,
+                            "messages": messages,
+                        },
+                    )
+                r.raise_for_status()
+                reply = r.json()["content"][0]["text"]
+            except Exception:
+                logging.exception("LLM error — falling back to local coach")
 
     # Local smart coach (always works, no API key needed)
     if reply is None:
@@ -1074,29 +1094,46 @@ async def scan_food(body: FoodScanReq, user=Depends(get_user)):
     if "," in b64 and b64.startswith("data:"):
         b64 = b64.split(",", 1)[1]
     try:
-        async with httpx.AsyncClient(timeout=30) as h:
-            r = await h.post(
-                "https://api.anthropic.com/v1/messages",
-                headers={
-                    "x-api-key": EMERGENT_LLM_KEY,
-                    "anthropic-version": "2023-06-01",
-                    "content-type": "application/json",
-                },
-                json={
-                    "model": "claude-sonnet-4-6",
-                    "max_tokens": 1024,
-                    "system": FOOD_PROMPT,
-                    "messages": [{
-                        "role": "user",
-                        "content": [
-                            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
-                            {"type": "text", "text": "Analyze this food photo."}
-                        ]
-                    }],
-                },
-            )
-        r.raise_for_status()
-        text = r.json()["content"][0]["text"].strip()
+        if GEMINI_API_KEY:
+            async with httpx.AsyncClient(timeout=30) as h:
+                r = await h.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_API_KEY}",
+                    json={
+                        "contents": [{
+                            "role": "user",
+                            "parts": [
+                                {"text": FOOD_PROMPT + "\n\nAnalyze this food photo."},
+                                {"inlineData": {"mimeType": "image/jpeg", "data": b64}},
+                            ],
+                        }],
+                    },
+                )
+            r.raise_for_status()
+            text = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        else:
+            async with httpx.AsyncClient(timeout=30) as h:
+                r = await h.post(
+                    "https://api.anthropic.com/v1/messages",
+                    headers={
+                        "x-api-key": EMERGENT_LLM_KEY,
+                        "anthropic-version": "2023-06-01",
+                        "content-type": "application/json",
+                    },
+                    json={
+                        "model": "claude-sonnet-4-6",
+                        "max_tokens": 1024,
+                        "system": FOOD_PROMPT,
+                        "messages": [{
+                            "role": "user",
+                            "content": [
+                                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
+                                {"type": "text", "text": "Analyze this food photo."}
+                            ]
+                        }],
+                    },
+                )
+            r.raise_for_status()
+            text = r.json()["content"][0]["text"].strip()
         # extract JSON
         if "```" in text:
             text = text.split("```")[1]
