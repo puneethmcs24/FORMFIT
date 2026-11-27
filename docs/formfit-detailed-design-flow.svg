@@ -1,0 +1,205 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="2100" viewBox="0 0 1800 2100" role="img" aria-labelledby="title description">
+  <title id="title">FormFit detailed system design and project flow</title>
+  <desc id="description">Architecture overview of the FormFit Expo client, FastAPI backend, MongoDB, and external services, followed by authentication, workout, form check, nutrition, coaching, and progress data flows.</desc>
+  <defs>
+    <linearGradient id="header" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8B5CF6"/>
+      <stop offset="1" stop-color="#22D3EE"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8B5CF6" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#22D3EE" stop-opacity=".08"/>
+    </linearGradient>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#22D3EE"/>
+    </marker>
+    <marker id="arrowViolet" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#A78BFA"/>
+    </marker>
+    <style>
+      text { font-family: Inter, "Segoe UI", Arial, sans-serif; fill: #F1F0F9; }
+      .title { font-size: 46px; font-weight: 800; letter-spacing: .3px; }
+      .subtitle { font-size: 20px; fill: #B9B7CC; }
+      .section { font-size: 24px; font-weight: 750; letter-spacing: 1.4px; }
+      .component { font-size: 24px; font-weight: 750; }
+      .body { font-size: 18px; fill: #D7D5E4; }
+      .small { font-size: 16px; fill: #B9B7CC; }
+      .label { font-size: 15px; font-weight: 700; letter-spacing: 1.2px; }
+      .step { font-size: 19px; font-weight: 750; }
+      .card { fill: #141421; stroke: #38354E; stroke-width: 2; }
+      .client { stroke: #8B5CF6; }
+      .backend { stroke: #22D3EE; }
+      .data { stroke: #4ADE80; }
+      .external { stroke: #E879F9; }
+      .line { fill: none; stroke: #22D3EE; stroke-width: 3; marker-end: url(#arrow); }
+      .line-violet { fill: none; stroke: #A78BFA; stroke-width: 3; marker-end: url(#arrowViolet); }
+      .muted-line { fill: none; stroke: #6D6883; stroke-width: 2; stroke-dasharray: 8 8; }
+    </style>
+  </defs>
+
+  <rect width="1800" height="2100" fill="#0B0B14"/>
+  <circle cx="1580" cy="90" r="220" fill="#8B5CF6" opacity=".06"/>
+  <circle cx="180" cy="920" r="260" fill="#22D3EE" opacity=".035"/>
+
+  <text x="90" y="95" class="title">FORMFIT</text>
+  <rect x="330" y="55" width="4" height="58" rx="2" fill="url(#header)"/>
+  <text x="360" y="81" class="title" font-size="34">Detailed Design &amp; Project Flow</text>
+  <text x="92" y="139" class="subtitle">Cross-platform fitness app · client-side pose analysis · API-owned data · AI-assisted experiences</text>
+  <rect x="90" y="174" width="1620" height="3" rx="2" fill="url(#header)" opacity=".8"/>
+
+  <text x="90" y="228" class="section">1 · SYSTEM ARCHITECTURE</text>
+  <text x="1710" y="228" class="small" text-anchor="end">Trust boundaries and primary integrations</text>
+
+  <!-- Client boundary -->
+  <rect x="90" y="266" width="470" height="440" rx="24" class="card client"/>
+  <rect x="90" y="266" width="470" height="58" rx="24" fill="#8B5CF6" opacity=".18"/>
+  <text x="122" y="304" class="component">EXPO CLIENT</text>
+  <text x="122" y="357" class="label" fill="#A78BFA">REACT NATIVE · EXPO ROUTER</text>
+  <text x="122" y="394" class="body">iOS · Android · Web</text>
+  <text x="122" y="440" class="body">• Auth state and signed-in navigation</text>
+  <text x="122" y="474" class="body">• Home, workouts, nutrition, coach</text>
+  <text x="122" y="508" class="body">• Profile, recovery, analytics, scores</text>
+  <text x="122" y="542" class="body">• API client adds bearer JWT</text>
+  <rect x="118" y="577" width="414" height="96" rx="16" fill="#100F1A" stroke="#514477"/>
+  <text x="140" y="610" class="step">POSE UI · WEBVIEW / IFRAME</text>
+  <text x="140" y="640" class="small">Camera → MediaPipe landmarks → cues / reps</text>
+  <text x="140" y="663" class="small">Video stays on-device; summary sent to API</text>
+
+  <!-- API boundary -->
+  <rect x="665" y="266" width="470" height="440" rx="24" class="card backend"/>
+  <rect x="665" y="266" width="470" height="58" rx="24" fill="#22D3EE" opacity=".14"/>
+  <text x="697" y="304" class="component">FASTAPI SERVICE</text>
+  <text x="697" y="357" class="label" fill="#22D3EE">REST · /API · PYDANTIC · MOTOR</text>
+  <text x="697" y="394" class="body">• Signup, login, JWT verification</text>
+  <text x="697" y="428" class="body">• Owner-scoped reads and writes</text>
+  <text x="697" y="462" class="body">• Exercise catalog and split templates</text>
+  <text x="697" y="496" class="body">• Nutrition targets and recovery logic</text>
+  <text x="697" y="530" class="body">• Score, analytics, achievements</text>
+  <rect x="693" y="577" width="414" height="96" rx="16" fill="#100F1A" stroke="#276A77"/>
+  <text x="715" y="610" class="step">AI INTEGRATION / FALLBACKS</text>
+  <text x="715" y="640" class="small">Coach context + chat · image macro estimate</text>
+  <text x="715" y="663" class="small">Local coach / editable low-confidence result</text>
+
+  <!-- Database -->
+  <rect x="1240" y="266" width="230" height="440" rx="24" class="card data"/>
+  <rect x="1240" y="266" width="230" height="58" rx="24" fill="#4ADE80" opacity=".12"/>
+  <text x="1268" y="304" class="component">MONGODB</text>
+  <text x="1268" y="357" class="label" fill="#4ADE80">PERSISTENCE</text>
+  <text x="1268" y="400" class="body">users</text>
+  <text x="1268" y="434" class="body">workouts</text>
+  <text x="1268" y="468" class="body">nutrition</text>
+  <text x="1268" y="502" class="body">form_checks</text>
+  <text x="1268" y="536" class="body">recovery</text>
+  <text x="1268" y="570" class="body">coach_msgs</text>
+  <text x="1268" y="620" class="small">Private records use</text>
+  <text x="1268" y="646" class="small">authenticated user_id</text>
+
+  <!-- External -->
+  <rect x="1575" y="266" width="135" height="440" rx="24" class="card external"/>
+  <rect x="1575" y="266" width="135" height="58" rx="24" fill="#E879F9" opacity=".14"/>
+  <text x="1595" y="301" class="component" font-size="20">SERVICES</text>
+  <text x="1596" y="365" class="label" fill="#E879F9">THIRD</text>
+  <text x="1596" y="389" class="label" fill="#E879F9">PARTY</text>
+  <text x="1596" y="440" class="body">Google</text>
+  <text x="1596" y="466" class="small">OAuth</text>
+  <text x="1596" y="516" class="body">Claude</text>
+  <text x="1596" y="542" class="small">AI / vision</text>
+  <text x="1596" y="592" class="body">CDN</text>
+  <text x="1596" y="618" class="small">MediaPipe</text>
+
+  <!-- Architecture connectors -->
+  <path d="M560 400 H655" class="line"/>
+  <rect x="568" y="356" width="84" height="30" rx="12" fill="#0B0B14"/>
+  <text x="610" y="377" class="small" text-anchor="middle">HTTPS</text>
+  <path d="M665 458 H570" class="line-violet"/>
+  <text x="615" y="488" class="small" text-anchor="middle">JSON + JWT</text>
+  <path d="M1135 412 H1230" class="line"/>
+  <text x="1182" y="390" class="small" text-anchor="middle">DB ops</text>
+  <path d="M1470 456 H1565" class="line-violet"/>
+  <text x="1518" y="433" class="small" text-anchor="middle">API calls</text>
+  <path d="M370 577 V548 H610 V707" class="muted-line"/>
+  <text x="385" y="565" class="small">pose events</text>
+
+  <rect x="90" y="730" width="1620" height="86" rx="18" fill="url(#glow)" stroke="#4E4968"/>
+  <text x="122" y="765" class="step">KEY DESIGN BOUNDARY</text>
+  <text x="122" y="792" class="body">The client handles camera and pose frames. The API handles identity, business rules and persistence. The app never connects directly to MongoDB.</text>
+
+  <text x="90" y="878" class="section">2 · END-TO-END PROJECT FLOW</text>
+  <text x="1710" y="878" class="small" text-anchor="end">Six user journeys converge on owner-scoped records and progress views</text>
+
+  <!-- Flow cards in two columns -->
+  <rect x="90" y="920" width="790" height="290" rx="24" class="card"/>
+  <rect x="90" y="920" width="790" height="8" rx="4" fill="#8B5CF6"/>
+  <circle cx="136" cy="978" r="24" fill="#8B5CF6" opacity=".24"/>
+  <text x="136" y="986" class="step" text-anchor="middle">01</text>
+  <text x="178" y="985" class="component">SIGN-IN &amp; SESSION RESTORE</text>
+  <text x="128" y="1030" class="body">User → Expo auth screen → signup/login or Google OAuth.</text>
+  <text x="128" y="1064" class="body">Backend verifies credentials / exchanges OAuth session and issues JWT.</text>
+  <text x="128" y="1098" class="body">Client stores token → calls /auth/me on launch → opens signed-in tabs.</text>
+  <text x="128" y="1155" class="small">Private requests carry Authorization: Bearer &lt;token&gt;.</text>
+  <path d="M490 1210 V1240" class="line-violet"/>
+
+  <rect x="920" y="920" width="790" height="290" rx="24" class="card"/>
+  <rect x="920" y="920" width="790" height="8" rx="4" fill="#22D3EE"/>
+  <circle cx="966" cy="978" r="24" fill="#22D3EE" opacity=".2"/>
+  <text x="966" y="986" class="step" text-anchor="middle">02</text>
+  <text x="1008" y="985" class="component">PLAN &amp; LOG A WORKOUT</text>
+  <text x="958" y="1030" class="body">Client requests exercise library / split → backend returns seeded plan.</text>
+  <text x="958" y="1064" class="body">User records exercises, duration and notes → POST /workouts.</text>
+  <text x="958" y="1098" class="body">Backend stores user_id + timestamp → history powers home / analytics.</text>
+  <text x="958" y="1155" class="small">Plans are code-seeded; workout records are stored in MongoDB.</text>
+  <path d="M1320 1210 V1240" class="line"/>
+
+  <rect x="90" y="1260" width="790" height="330" rx="24" class="card"/>
+  <rect x="90" y="1260" width="790" height="8" rx="4" fill="#4ADE80"/>
+  <circle cx="136" cy="1318" r="24" fill="#4ADE80" opacity=".18"/>
+  <text x="136" y="1326" class="step" text-anchor="middle">03</text>
+  <text x="178" y="1325" class="component">REAL-TIME FORM CHECK</text>
+  <text x="128" y="1370" class="body">Camera permission → pose page → MediaPipe landmarks on-device.</text>
+  <text x="128" y="1404" class="body">Exercise rules draw skeleton / faults and count reps; events return to app.</text>
+  <text x="128" y="1438" class="body">Complete set → save form summary + workout via authenticated API.</text>
+  <rect x="128" y="1470" width="710" height="82" rx="14" fill="#21131B" stroke="#783547"/>
+  <text x="150" y="1502" class="step" fill="#F43F5E">PROTOTYPE CAVEAT</text>
+  <text x="150" y="1530" class="small">Current rep scores use random ranges; do not treat as validated coaching.</text>
+  <path d="M490 1590 V1620" class="line"/>
+
+  <rect x="920" y="1260" width="790" height="330" rx="24" class="card"/>
+  <rect x="920" y="1260" width="790" height="8" rx="4" fill="#E879F9"/>
+  <circle cx="966" cy="1318" r="24" fill="#E879F9" opacity=".18"/>
+  <text x="966" y="1326" class="step" text-anchor="middle">04</text>
+  <text x="1008" y="1325" class="component">FOOD PHOTO → CONFIRMED MEAL</text>
+  <text x="958" y="1370" class="body">Camera/gallery → base64 image → authenticated nutrition scan API.</text>
+  <text x="958" y="1404" class="body">Backend calls vision AI → returns food, portion, macros and confidence.</text>
+  <text x="958" y="1438" class="body">User reviews / edits estimate → log-food → daily totals refresh.</text>
+  <rect x="958" y="1470" width="710" height="82" rx="14" fill="#191426" stroke="#574276"/>
+  <text x="980" y="1502" class="step" fill="#E879F9">FAILURE PATH</text>
+  <text x="980" y="1530" class="small">AI unavailable → editable low-confidence estimate; user remains in control.</text>
+  <path d="M1320 1590 V1620" class="line-violet"/>
+
+  <rect x="90" y="1640" width="790" height="290" rx="24" class="card"/>
+  <rect x="90" y="1640" width="790" height="8" rx="4" fill="#F43F5E"/>
+  <circle cx="136" cy="1698" r="24" fill="#F43F5E" opacity=".18"/>
+  <text x="136" y="1706" class="step" text-anchor="middle">05</text>
+  <text x="178" y="1705" class="component">COACH CHAT</text>
+  <text x="128" y="1750" class="body">Client sends message + session ID → backend gathers profile/activity context.</text>
+  <text x="128" y="1784" class="body">Model response or local fallback → save user + assistant messages.</text>
+  <text x="128" y="1818" class="body">Client can reload conversation history for the same session.</text>
+  <text x="128" y="1875" class="small">External AI receives prompts/context when configured and available.</text>
+  <path d="M490 1930 V1960" class="line"/>
+
+  <rect x="920" y="1640" width="790" height="290" rx="24" class="card"/>
+  <rect x="920" y="1640" width="790" height="8" rx="4" fill="#FBBF24"/>
+  <circle cx="966" cy="1698" r="24" fill="#FBBF24" opacity=".17"/>
+  <text x="966" y="1706" class="step" text-anchor="middle">06</text>
+  <text x="1008" y="1705" class="component">RECOVERY → PROGRESS INSIGHTS</text>
+  <text x="958" y="1750" class="body">Sleep / soreness / energy → readiness recommendation stored.</text>
+  <text x="958" y="1784" class="body">API aggregates profile + workout + form + recovery records.</text>
+  <text x="958" y="1818" class="body">Fitness score, heatmap, muscle activity and badges return to client.</text>
+  <text x="958" y="1875" class="small">Some current analytics are synthetic / heuristic; label accordingly.</text>
+  <path d="M1320 1930 V1960" class="line-violet"/>
+
+  <!-- Common data layer -->
+  <rect x="90" y="1970" width="1620" height="82" rx="18" fill="#141421" stroke="#4ADE80" stroke-width="2"/>
+  <text x="122" y="2004" class="step" fill="#4ADE80">SHARED DATA FOUNDATION</text>
+  <text x="122" y="2032" class="body">MongoDB · users · workouts · nutrition · form_checks · recovery · coach_msgs  |  private records scoped by authenticated user_id</text>
+</svg>

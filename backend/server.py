@@ -184,7 +184,7 @@ async def me(user=Depends(get_user)):
 
 @api.put("/profile")
 async def update_profile(body: ProfileUpdate, user=Depends(get_user)):
-    upd = {k: v for k, v in body.dict().items() if v is not None}
+    upd = {k: v for k, v in body.model_dump().items() if v is not None}
     if upd:
         await db.users.update_one({"id": user["id"]}, {"$set": upd})
     u = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 0})
@@ -395,9 +395,18 @@ SPLIT_TEMPLATES = {
         {"day": "Sat", "label": "Rest", "exercises": []},
         {"day": "Sun", "label": "Rest", "exercises": []},
     ],
+    ("custom", 3): [
+        {"day": "Mon", "label": "Custom A", "exercises": ["sq_bw", "pushup", "pl"]},
+        {"day": "Tue", "label": "Rest", "exercises": []},
+        {"day": "Wed", "label": "Custom B", "exercises": ["lg_bw", "pu_assist", "sit"]},
+        {"day": "Thu", "label": "Rest", "exercises": []},
+        {"day": "Fri", "label": "Custom C", "exercises": ["gb", "cu", "mc"]},
+        {"day": "Sat", "label": "Rest", "exercises": []},
+        {"day": "Sun", "label": "Rest", "exercises": []},
+    ],
 }
 
-SPLIT_DEFAULT_DAYS = {"push_pull_legs": 6, "upper_lower": 4, "bro": 5, "four_day": 4, "full_body": 3}
+SPLIT_DEFAULT_DAYS = {"push_pull_legs": 6, "upper_lower": 4, "bro": 5, "four_day": 4, "full_body": 3, "custom": 3}
 
 def _split_template(split: str, days: Optional[int] = None):
     if split not in SPLIT_DEFAULT_DAYS:
@@ -441,7 +450,7 @@ async def select_split(body: SplitReq, user=Depends(get_user)):
 @api.post("/workouts")
 async def create_workout(body: WorkoutIn, user=Depends(get_user)):
     wid = str(uuid.uuid4())
-    doc = {"id": wid, "user_id": user["id"], "date": now_utc(), **body.dict()}
+    doc = {"id": wid, "user_id": user["id"], "date": now_utc(), **body.model_dump()}
     await db.workouts.insert_one(doc)
     # streak
     await db.users.update_one({"id": user["id"]}, {"$inc": {"streak": 1}})
@@ -455,7 +464,7 @@ async def list_workouts(user=Depends(get_user)):
 # ----- Nutrition -----
 @api.post("/nutrition")
 async def log_nutrition(body: NutritionIn, user=Depends(get_user)):
-    doc = {"id": str(uuid.uuid4()), "user_id": user["id"], **body.dict()}
+    doc = {"id": str(uuid.uuid4()), "user_id": user["id"], **body.model_dump()}
     await db.nutrition.insert_one(doc)
     return {k: v for k, v in doc.items() if k != "_id"}
 
@@ -475,7 +484,7 @@ async def nutrition_today(user=Depends(get_user)):
 # ----- Form Check -----
 @api.post("/form-check")
 async def log_form(body: FormCheckIn, user=Depends(get_user)):
-    doc = {"id": str(uuid.uuid4()), "user_id": user["id"], "timestamp": now_utc(), **body.dict()}
+    doc = {"id": str(uuid.uuid4()), "user_id": user["id"], "timestamp": now_utc(), **body.model_dump()}
     await db.form_checks.insert_one(doc)
     return {k: v for k, v in doc.items() if k != "_id"}
 
@@ -487,9 +496,6 @@ async def form_history(user=Depends(get_user)):
 # ----- Recovery -----
 @api.post("/recovery")
 async def log_recovery(body: RecoveryIn, user=Depends(get_user)):
-    doc = {"id": str(uuid.uuid4()), "user_id": user["id"], "date": now_utc(), **body.dict()}
-    await db.recovery.insert_one(doc)
-    # Recommendation
     score = (body.sleep_hours * 10 + body.energy * 5 - body.soreness * 3) / 2
     if score >= 40:
         rec = "Full"
@@ -497,6 +503,15 @@ async def log_recovery(body: RecoveryIn, user=Depends(get_user)):
         rec = "Moderate"
     else:
         rec = "Light"
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "date": now_utc(),
+        "recommendation": rec,
+        "score": round(score, 1),
+        **body.model_dump(),
+    }
+    await db.recovery.insert_one(doc)
     return {"recommendation": rec, "score": round(score, 1)}
 
 @api.get("/recovery/latest")
@@ -713,6 +728,14 @@ async def achievements(user=Depends(get_user)):
         unlocked.add("form_90")
     if any(f.get("exercise_id") == "bp" for f in forms):
         unlocked.add("pr_bench")
+    bc, _ = _body_comp_score(u.get("body_fat_percent"), u.get("sex") or "male", u.get("age"))
+    fr, _ = _frame_score(u.get("height_cm"), u.get("weight_kg"), u.get("body_fat_percent"))
+    st, _ = _strength_score(w)
+    co, _ = _consistency_score(streak, w)
+    fq, _ = _form_score(forms)
+    total_score = round(bc * 0.35 + fr * 0.15 + st * 0.20 + co * 0.15 + fq * 0.15, 1)
+    if total_score >= 75:
+        unlocked.add("score_75")
     if meals_cnt >= 50:
         unlocked.add("meals_50")
     if rec >= 10:
@@ -748,27 +771,210 @@ async def _coach_context(user: dict) -> str:
         f"Recent avg form score: {avg_form}. Last exercise checked: {last_ex}."
     )
 
+# ---------- Local Coach Engine ----------
+import re as _re
+
+def _local_coach_reply(message: str, user: dict, workouts: int, avg_form, ctx_str: str) -> str:
+    msg = message.lower()
+    name = user.get("name") or "there"
+    goal = user.get("goal") or "maintain"
+    split = (user.get("current_split") or "push_pull_legs").replace("_", " ")
+    streak = user.get("streak", 0)
+    weight = user.get("weight_kg")
+
+    # --- Greetings ---
+    if _re.search(r"\b(hi|hello|hey|sup|what.s up|yo)\b", msg):
+        streak_line = f"You're on a **{streak}-day streak** 🔥 — keep it going!" if streak > 0 else "No active streak yet — log a workout today to start one!"
+        return (
+            f"Hey {name}! 👋 I'm your FormFit AI Coach.\n\n"
+            f"{streak_line}\n\n"
+            f"Your current split is **{split}** with a goal to **{goal}**. "
+            f"Ask me anything about form, nutrition, plateaus, recovery, or your program. What's on your mind?"
+        )
+
+    # --- Plateau ---
+    if _re.search(r"\bplateau|stuck|not progressing|same weight|no progress\b", msg):
+        return (
+            f"**Plateaus are normal** — your body adapts, so you have to change the stimulus.\n\n"
+            f"- **Deload first:** Drop volume 40% for one week, then come back heavier\n"
+            f"- **Change rep range:** If you've been doing 3×8, try 5×5 or 4×12\n"
+            f"- **Add a technique variation:** Pause reps, tempo work (3-1-3), or drop sets\n"
+            f"- **Check sleep & protein:** Under 7h sleep or under 1.6g/kg protein stalls gains fast\n\n"
+            f"**Next step:** On your next session, drop the weight 10% and focus on a 3-second eccentric."
+        )
+
+    # --- Form / technique ---
+    if _re.search(r"\bform|technique|cue|posture|spine|knees|valgus|depth|arch\b", msg):
+        form_line = f"Your recent avg form score is **{avg_form}/100**." if avg_form else "You haven't logged any form checks yet — use the Form Check screen to get scored."
+        tips = {
+            "squat": "- Chest up, brace core before descent\n- Knees track over toes — push them out\n- Hip crease must pass below kneecap",
+            "deadlift": "- Bar over midfoot, neutral spine throughout\n- Push floor away, don't 'pull' with your back\n- Hips and shoulders rise together",
+            "bench": "- Scapula retracted and depressed (pinch them)\n- Bar touches lower chest, not collarbone\n- Wrists stacked directly over elbows",
+            "press": "- Glutes and abs braced to protect lumbar\n- Bar path vertical — slight face lean forward\n- Full lockout at top",
+        }
+        matched = next((v for k, v in tips.items() if k in msg), None)
+        cue_block = f"\n\n**Cues for that lift:**\n{matched}" if matched else ""
+        return (
+            f"**Form is your highest ROI investment** — good technique protects joints and moves more weight.\n\n"
+            f"{form_line}{cue_block}\n\n"
+            f"**Next step:** Open the Form Check screen, record one set, and aim for 80+ score before adding weight."
+        )
+
+    # --- Nutrition / calories / protein / macros ---
+    if _re.search(r"\beat|nutrition|protein|calories|calorie|macro|diet|food|carb|fat|meal\b", msg):
+        if weight:
+            protein_g = round(weight * (2.2 if goal == "cut" else 1.8 if goal == "maintain" else 1.6))
+            cal_note = f"At {weight}kg your protein target is **{protein_g}g/day** ({goal} phase)."
+        else:
+            cal_note = "Fill in your weight in Profile to get a precise protein target."
+        goal_tips = {
+            "cut": "- Calorie deficit of 300-500 kcal/day — no crash diets\n- High protein preserves muscle: 2.2g/kg minimum\n- Prioritize fiber-rich carbs to stay full",
+            "bulk": "- Aim for a 300-400 kcal surplus — lean bulk keeps fat low\n- Protein at 1.6g/kg is enough when calories are high\n- Carbs around workouts for energy and glycogen",
+            "maintain": "- Match calories to TDEE — log 3+ days to spot drift\n- 1.8g/kg protein supports muscle maintenance\n- Hydration: 35ml per kg bodyweight daily",
+        }
+        return (
+            f"**Nutrition is 70% of your result.** {cal_note}\n\n"
+            f"**{goal.title()} phase tips:**\n{goal_tips.get(goal, goal_tips['maintain'])}\n\n"
+            f"**Next step:** Log today's meals in the Nutrition tab and check your macro split."
+        )
+
+    # --- Recovery / sleep / soreness ---
+    if _re.search(r"\brecovery|sleep|sore|rest|tired|fatigue|overtraining|doms\b", msg):
+        return (
+            f"**Recovery is where gains are actually made** — training is just the stimulus.\n\n"
+            f"- **Sleep 7-9h:** Growth hormone peaks in deep sleep; below 6h cuts strength 10-20%\n"
+            f"- **DOMS is fine, joint pain is not:** Muscle soreness peaks 24-48h and fades; sharp joint pain means back off\n"
+            f"- **Active recovery:** A 20-min walk or light mobility session accelerates blood flow and clearing\n"
+            f"- **Nutrition timing:** 20-40g protein within 2h post-workout jumpstarts repair\n\n"
+            f"**Next step:** Log a recovery check-in today so your readiness score stays accurate."
+        )
+
+    # --- Split / program ---
+    if _re.search(r"\bsplit|program|routine|schedule|days|push pull|ppl|upper lower|full body|bro split\b", msg):
+        split_advice = {
+            "push pull legs": "PPL 6-day is high volume — great for intermediates. Make sure each muscle gets 48h rest.",
+            "upper lower": "Upper/Lower 4-day is one of the most evidence-based splits for natural lifters.",
+            "bro": "Bro split isolates each muscle weekly — works well if intensity is high enough per session.",
+            "four day": "4-day split balances frequency and recovery — solid choice for most goals.",
+            "full body": "Full Body 3x/week hits each muscle 3 times — ideal for beginners or fat-loss phases.",
+        }
+        matched_split = next((v for k, v in split_advice.items() if k in split), None)
+        split_tip = matched_split or f"Your **{split}** is a solid choice."
+        return (
+            f"{split_tip}\n\n"
+            f"**General programming rules:**\n"
+            f"- Each muscle needs **2x/week** minimum frequency for hypertrophy\n"
+            f"- 10-20 weekly sets per muscle group is the sweet spot\n"
+            f"- Deload every 4-6 weeks: drop volume 40%, keep intensity\n\n"
+            f"**Next step:** Open the Train tab and start today's scheduled session."
+        )
+
+    # --- Score / fitness score ---
+    if _re.search(r"\bscore|fitness score|rating|rank|level|category\b", msg):
+        workout_tip = f"You've logged **{workouts} workout(s)** — " + ("keep building!" if workouts < 10 else "solid history!")
+        return (
+            f"**Your Fitness Score** is a composite of 5 pillars, each weighted:\n\n"
+            f"- **Body Composition** (35%) — body-fat % vs athletic ranges for your sex/age\n"
+            f"- **Functional Strength** (20%) — based on workout volume logged\n"
+            f"- **Training Consistency** (15%) — streak and total session count\n"
+            f"- **AI Form Quality** (15%) — avg score from form-check sessions\n"
+            f"- **Frame & Structure** (15%) — healthy weight range for your height\n\n"
+            f"{workout_tip}\n\n"
+            f"**Next step:** Fill in your body metrics in Profile to unlock a precise Body Composition score."
+        )
+
+    # --- Motivation ---
+    if _re.search(r"\bmotivat|inspire|feel like quitting|hard|struggle|give up|lazy\b", msg):
+        return (
+            f"**Every elite athlete has days where showing up is the whole battle** — and showing up is enough.\n\n"
+            f"- Progress is not linear. A bad week doesn't erase months of consistency.\n"
+            f"- Your {streak}-day streak is proof you've already built the habit — don't break the chain.\n"
+            f"- Reduce the ask: if a full session feels impossible, commit to **10 minutes only**. Most times you'll finish.\n\n"
+            f"**Next step:** Open the Train tab, pick the shortest workout on today's schedule, and start the timer."
+        )
+
+    # --- Warm-up / mobility ---
+    if _re.search(r"\bwarm.?up|stretch|mobility|flexibility|tight|hip|shoulder|ankle\b", msg):
+        return (
+            f"**Skipping warm-up is the fastest way to get injured** — 10 min saves months.\n\n"
+            f"**Dynamic warm-up protocol (10 min):**\n"
+            f"- 3 min: light cardio (jumping jacks, jog in place)\n"
+            f"- World's greatest stretch × 5 each side\n"
+            f"- Hip circles × 10 each direction\n"
+            f"- Band pull-aparts × 15 (or doorframe stretch)\n"
+            f"- 2 warm-up sets at 40% and 60% of working weight\n\n"
+            f"**Next step:** Add this protocol before your next session — especially before squats and deadlifts."
+        )
+
+    # --- Supplements ---
+    if _re.search(r"\bsupplement|creatine|protein powder|pre.?workout|caffeine|bcaa|vitamin\b", msg):
+        return (
+            f"**The evidence-backed supplements worth considering:**\n\n"
+            f"- **Creatine monohydrate** 5g/day — the most studied performance supplement. Increases strength 5-10%.\n"
+            f"- **Protein powder** — only if you can't hit protein targets from food. Whey is fastest absorbing.\n"
+            f"- **Caffeine** 3-6mg/kg ~45 min pre-workout — proven performance booster. Cycle off 1 week/month.\n"
+            f"- **Vitamin D** if you're indoors a lot — impacts testosterone and immune function.\n\n"
+            f"Everything else (BCAAs, fat burners, 'pre-workout blends') has weak evidence. **Food first, always.**\n\n"
+            f"**Next step:** If you're not already taking creatine, start with 5g today mixed in water."
+        )
+
+    # --- Default ---
+    goal_map = {"cut": "lose body fat while preserving muscle", "bulk": "build muscle mass", "maintain": "maintain current composition"}
+    return (
+        f"Great question, {name}! Here's a snapshot of your training:\n\n"
+        f"- **Goal:** {goal_map.get(goal, goal)} | **Split:** {split}\n"
+        f"- **Streak:** {streak} days | **Workouts logged:** {workouts}\n"
+        f"{'- **Avg form score:** ' + str(avg_form) + '/100' if avg_form else '- **Form checks:** none yet — try the Form Check screen!'}\n\n"
+        f"Try asking about: **form**, **nutrition**, **recovery**, **plateaus**, "
+        f"**your split**, **fitness score**, **supplements**, or **motivation**."
+    )
+
 @api.post("/coach/chat")
 async def coach_chat(body: ChatReq, user=Depends(get_user)):
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
     await db.coach_msgs.insert_one({
         "id": str(uuid.uuid4()), "user_id": user["id"], "session_id": body.session_id,
         "role": "user", "content": body.message, "ts": now_utc()
     })
-    ctx = await _coach_context(user)
-    chat = LlmChat(
-        api_key=EMERGENT_LLM_KEY,
-        session_id=body.session_id,
-        system_message=COACH_SYSTEM + "\n\nUSER CONTEXT:\n" + ctx,
-    ).with_model("anthropic", "claude-sonnet-4-6")
-    try:
-        reply = await chat.send_message(UserMessage(text=body.message))
-    except Exception:
-        logging.exception("LLM error")
-        reply = ("**Coach offline briefly.** Meanwhile:\n\n"
-                 "- Rest 90s between heavy sets\n"
-                 "- Hit **1.6g/kg** protein today\n"
-                 "- Log at least one form-check to sharpen your score")
+    uid = user["id"]
+    workouts = await db.workouts.count_documents({"user_id": uid})
+    forms = await db.form_checks.find({"user_id": uid}, {"_id": 0}).sort("timestamp", -1).to_list(5)
+    avg_form = round(sum(f.get("avg_score", 0) for f in forms) / len(forms), 1) if forms else None
+    ctx_str = await _coach_context(user)
+
+    # Try real Anthropic API only if key looks valid (starts with sk-ant-)
+    reply = None
+    if EMERGENT_LLM_KEY and EMERGENT_LLM_KEY.startswith("sk-ant-"):
+        history_docs = await db.coach_msgs.find(
+            {"user_id": user["id"], "session_id": body.session_id},
+            {"_id": 0, "role": 1, "content": 1}
+        ).sort("ts", 1).to_list(20)
+        messages = [{"role": d["role"], "content": d["content"]} for d in history_docs]
+        system_prompt = COACH_SYSTEM + "\n\nUSER CONTEXT:\n" + ctx_str
+        try:
+            async with httpx.AsyncClient(timeout=30) as h:
+                r = await h.post(
+                    "https://api.anthropic.com/v1/messages",
+                    headers={
+                        "x-api-key": EMERGENT_LLM_KEY,
+                        "anthropic-version": "2023-06-01",
+                        "content-type": "application/json",
+                    },
+                    json={
+                        "model": "claude-sonnet-4-6",
+                        "max_tokens": 1024,
+                        "system": system_prompt,
+                        "messages": messages,
+                    },
+                )
+            r.raise_for_status()
+            reply = r.json()["content"][0]["text"]
+        except Exception:
+            logging.exception("LLM error — falling back to local coach")
+
+    # Local smart coach (always works, no API key needed)
+    if reply is None:
+        reply = _local_coach_reply(body.message, user, workouts, avg_form, ctx_str)
+
     await db.coach_msgs.insert_one({
         "id": str(uuid.uuid4()), "user_id": user["id"], "session_id": body.session_id,
         "role": "assistant", "content": str(reply), "ts": now_utc()
@@ -827,21 +1033,35 @@ Respond ONLY with valid JSON, no other text, matching:
 
 @api.post("/nutrition/scan")
 async def scan_food(body: FoodScanReq, user=Depends(get_user)):
-    from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
     # strip data-url prefix if present
     b64 = body.image_base64
     if "," in b64 and b64.startswith("data:"):
         b64 = b64.split(",", 1)[1]
-    chat = LlmChat(
-        api_key=EMERGENT_LLM_KEY,
-        session_id=f"food_{user['id']}_{uuid.uuid4().hex[:6]}",
-        system_message=FOOD_PROMPT,
-    ).with_model("anthropic", "claude-sonnet-4-6")
     try:
-        msg = UserMessage(text="Analyze this food photo.", file_contents=[ImageContent(image_base64=b64)])
-        reply = await chat.send_message(msg)
-        text = str(reply).strip()
-        # try to extract JSON
+        async with httpx.AsyncClient(timeout=30) as h:
+            r = await h.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "x-api-key": EMERGENT_LLM_KEY,
+                    "anthropic-version": "2023-06-01",
+                    "content-type": "application/json",
+                },
+                json={
+                    "model": "claude-sonnet-4-6",
+                    "max_tokens": 1024,
+                    "system": FOOD_PROMPT,
+                    "messages": [{
+                        "role": "user",
+                        "content": [
+                            {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": b64}},
+                            {"type": "text", "text": "Analyze this food photo."}
+                        ]
+                    }],
+                },
+            )
+        r.raise_for_status()
+        text = r.json()["content"][0]["text"].strip()
+        # extract JSON
         if "```" in text:
             text = text.split("```")[1]
             if text.startswith("json"):
@@ -884,7 +1104,7 @@ from fastapi.responses import HTMLResponse
 @api.get("/pose-view", response_class=HTMLResponse)
 async def pose_view():
     try:
-        with open(POSE_HTML_PATH, "r") as f:
+        with open(POSE_HTML_PATH, "r", encoding="utf-8") as f:
             return HTMLResponse(f.read())
     except Exception:
         return HTMLResponse("<html><body>Pose engine unavailable</body></html>", status_code=500)
@@ -1000,7 +1220,7 @@ async def override_targets(body: TargetsOverrideReq, user=Depends(get_user)):
     if body.reset:
         await db.users.update_one({"id": user["id"]}, {"$unset": {"targets_override": ""}})
     else:
-        over = {k: v for k, v in body.dict().items() if v is not None and k != "reset"}
+        over = {k: v for k, v in body.model_dump().items() if v is not None and k != "reset"}
         if over:
             await db.users.update_one({"id": user["id"]}, {"$set": {"targets_override": over}})
     u = await db.users.find_one({"id": user["id"]}, {"_id": 0})

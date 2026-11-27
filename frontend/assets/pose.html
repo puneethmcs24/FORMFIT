@@ -41,12 +41,394 @@
     <div class="m"><div class="l">FORM</div><div class="v" id="form">--</div></div>
     <div class="m"><div class="l">STATUS</div><div class="v status-ok" id="status">INIT</div></div>
   </div>
-  <div id="loading"><div class="spinner"></div><div style="font-size:12px;letter-spacing:2px;color:#9C97B8">LOADING POSE ENGINE</div></div>
+  <div id="loading"><div class="spinner"></div><div id="loadMsg" style="font-size:12px;letter-spacing:2px;color:#9C97B8;text-align:center;padding:0 20px">LOADING POSE ENGINE</div></div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
 <script>
+// ---- Exercise rules ----
+const EXERCISE_RULES = {
+  sq: { name: "Squat", primaryJoint: "knee", depthMin: 70, depthMax: 110 },
+  bp: { name: "Bench Press", primaryJoint: "elbow", elbowMin: 60, elbowMax: 170 },
+  pu: { name: "Pull-Up", primaryJoint: "elbow", elbowMin: 40, elbowMax: 175 },
+  op: { name: "Overhead Press", primaryJoint: "elbow", elbowMin: 60, elbowMax: 175 },
+  dl: { name: "Deadlift", primaryJoint: "hip", backMin: 20, backMax: 90 },
+  lg: { name: "Lunge", primaryJoint: "knee", depthMin: 80, depthMax: 120 },
+  pl: { name: "Plank", primaryJoint: "hip", hipMin: 160, hipMax: 195 },
+  pushup: { name: "Push-Up", primaryJoint: "elbow", elbowMin: 70, elbowMax: 175 },
+};
+
+let currentExercise = "sq";
+let ghost = false;
+let reps = 0, formScores = [], phase = "up", lastAngle = 180;
+let currentFaults = [];
+let hasStarted = false;
+let sessionData = [];
+
+const video = document.getElementById("v");
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const warn = document.getElementById("warn");
+const repsEl = document.getElementById("reps");
+const formEl = document.getElementById("form");
+const statusEl = document.getElementById("status");
+const loading = document.getElementById("loading");
+const loadMsg = document.getElementById("loadMsg");
+
+function angle(a, b, c) {
+  const ab = { x: a.x - b.x, y: a.y - b.y };
+  const cb = { x: c.x - b.x, y: c.y - b.y };
+  const dot = ab.x * cb.x + ab.y * cb.y;
+  const mag = Math.sqrt(ab.x**2 + ab.y**2) * Math.sqrt(cb.x**2 + cb.y**2);
+  if (mag < 1e-6) return 180;
+  return Math.acos(Math.max(-1, Math.min(1, dot / mag))) * 180 / Math.PI;
+}
+
+const L = { NOSE:0, LEYE:2, REYE:5, LEAR:7, REAR:8, LSH:11, RSH:12, LEL:13, REL:14, LWR:15, RWR:16,
+            LHIP:23, RHIP:24, LKN:25, RKN:26, LANK:27, RANK:28 };
+
+const CONNECTIONS = [
+  [L.LSH,L.RSH],[L.LSH,L.LEL],[L.LEL,L.LWR],[L.RSH,L.REL],[L.REL,L.RWR],
+  [L.LSH,L.LHIP],[L.RSH,L.RHIP],[L.LHIP,L.RHIP],
+  [L.LHIP,L.LKN],[L.LKN,L.LANK],[L.RHIP,L.RKN],[L.RKN,L.RANK],
+  [L.LSH,L.NOSE],[L.RSH,L.NOSE],
+];
+
+function analyze(lm) {
+  const rules = EXERCISE_RULES[currentExercise];
+  const faults = [];
+  let primaryAngle = 180;
+  const badJoints = new Set();
+
+  const avgKnee = () => (angle(lm[L.LHIP], lm[L.LKN], lm[L.LANK]) + angle(lm[L.RHIP], lm[L.RKN], lm[L.RANK])) / 2;
+  const avgElbow = () => (angle(lm[L.LSH], lm[L.LEL], lm[L.LWR]) + angle(lm[L.RSH], lm[L.REL], lm[L.RWR])) / 2;
+  const avgHipAlign = () => (angle(lm[L.LSH], lm[L.LHIP], lm[L.LANK]) + angle(lm[L.RSH], lm[L.RHIP], lm[L.RANK])) / 2;
+
+  if (currentExercise === "sq" || currentExercise === "lg") {
+    primaryAngle = avgKnee();
+    if (currentExercise === "sq") {
+      const lValgus = lm[L.LKN].x > lm[L.LANK].x + 0.04;
+      const rValgus = lm[L.RKN].x < lm[L.RANK].x - 0.04;
+      if (lValgus || rValgus) {
+        faults.push("Knee caving in");
+        if (lValgus) { badJoints.add(L.LKN); badJoints.add(L.LANK); }
+        if (rValgus) { badJoints.add(L.RKN); badJoints.add(L.RANK); }
+      }
+    }
+    if (currentExercise === "lg") {
+      const front = lm[L.LKN].y > lm[L.RKN].y ? L.LKN : L.RKN;
+      const frontAnk = front === L.LKN ? L.LANK : L.RANK;
+      if (lm[front].x > lm[frontAnk].x + 0.08) {
+        faults.push("Front knee past toe");
+        badJoints.add(front);
+      }
+    }
+  } else if (currentExercise === "bp" || currentExercise === "pu" || currentExercise === "op") {
+    primaryAngle = avgElbow();
+    if (currentExercise === "bp") {
+      const flareL = lm[L.LEL].y < lm[L.LSH].y - 0.06;
+      const flareR = lm[L.REL].y < lm[L.RSH].y - 0.06;
+      if (flareL || flareR) {
+        faults.push("Elbows flaring");
+        badJoints.add(L.LEL); badJoints.add(L.REL);
+      }
+    }
+  } else if (currentExercise === "pushup") {
+    primaryAngle = avgElbow();
+    const hipAlign = avgHipAlign();
+    if (hipAlign < rules.hipMin) {
+      faults.push("Hips sagging");
+      badJoints.add(L.LHIP); badJoints.add(L.RHIP);
+    } else if (hipAlign > rules.hipMax) {
+      faults.push("Hips piking");
+      badJoints.add(L.LHIP); badJoints.add(L.RHIP);
+    }
+    const flareL = lm[L.LEL].y < lm[L.LSH].y - 0.05;
+    const flareR = lm[L.REL].y < lm[L.RSH].y - 0.05;
+    if (flareL || flareR) {
+      faults.push("Elbows flaring");
+      badJoints.add(L.LEL); badJoints.add(L.REL);
+    }
+  } else if (currentExercise === "dl") {
+    const lb = angle(lm[L.LSH], lm[L.LHIP], lm[L.LKN]);
+    const rb = angle(lm[L.RSH], lm[L.RHIP], lm[L.RKN]);
+    primaryAngle = (lb + rb) / 2;
+    const spineTop = { x: (lm[L.LSH].x + lm[L.RSH].x)/2, y: (lm[L.LSH].y + lm[L.RSH].y)/2 };
+    const spineMid = { x: (lm[L.LHIP].x + lm[L.RHIP].x)/2, y: (lm[L.LHIP].y + lm[L.RHIP].y)/2 };
+    const spineAngle = Math.atan2(spineTop.y - spineMid.y, spineTop.x - spineMid.x) * 180/Math.PI;
+    if (Math.abs(spineAngle) < 30 && primaryAngle < 100) {
+      faults.push("Back rounding");
+      badJoints.add(L.LSH); badJoints.add(L.RSH);
+    }
+  } else if (currentExercise === "pl") {
+    primaryAngle = avgHipAlign();
+    if (primaryAngle < rules.hipMin) {
+      faults.push("Hips sagging");
+      badJoints.add(L.LHIP); badJoints.add(L.RHIP);
+    } else if (primaryAngle > rules.hipMax) {
+      faults.push("Hips piked");
+      badJoints.add(L.LHIP); badJoints.add(L.RHIP);
+    }
+  }
+
+  return { primaryAngle, faults, badJoints };
+}
+
+function countRep(primaryAngle) {
+  const downThresh = 100, upThresh = 160;
+  if (primaryAngle < downThresh && phase === "up") { phase = "down"; }
+  else if (primaryAngle > upThresh && phase === "down") {
+    phase = "up"; reps++;
+    return true;
+  }
+  return false;
+}
+
+function drawSkeleton(lm, faults, badJoints) {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.lineWidth = 4;
+
+  if (ghost) {
+    ctx.strokeStyle = "rgba(232,121,249,0.35)";
+    ctx.lineWidth = 3;
+    CONNECTIONS.forEach(([a, b]) => {
+      const A = lm[a], B = lm[b];
+      if (!A || !B) return;
+      ctx.beginPath();
+      ctx.moveTo((1 - A.x) * w, A.y * h - 5);
+      ctx.lineTo((1 - B.x) * w, B.y * h - 5);
+      ctx.stroke();
+    });
+    ctx.lineWidth = 4;
+  }
+
+  const bad = faults.length > 0;
+  CONNECTIONS.forEach(([a, b]) => {
+    const A = lm[a], B = lm[b];
+    if (!A || !B) return;
+    const isBad = badJoints.has(a) && badJoints.has(b);
+    ctx.strokeStyle = isBad ? "#F43F5E" : (bad ? "#F97316" : "#22D3EE");
+    ctx.shadowColor = ctx.strokeStyle; ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.moveTo((1 - A.x) * w, A.y * h);
+    ctx.lineTo((1 - B.x) * w, B.y * h);
+    ctx.stroke();
+  });
+
+  ctx.shadowBlur = 8;
+  for (let i = 0; i < lm.length; i++) {
+    if (i > 32) break;
+    const p = lm[i];
+    if (!p || p.visibility < 0.4) continue;
+    ctx.fillStyle = badJoints.has(i) ? "#F43F5E" : "#22D3EE";
+    ctx.beginPath();
+    ctx.arc((1 - p.x) * w, p.y * h, badJoints.has(i) ? 7 : 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.shadowBlur = 0;
+}
+
+function speak(text) {
+  try {
+    if (window.ReactNativeWebView) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ event: "speak", text: text }));
+      return;
+    }
+    if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 1.05; u.pitch = 1.0; u.volume = 0.9;
+      window.speechSynthesis.speak(u);
+    }
+  } catch (e) {}
+}
+
+let lastSpokenAt = 0, lastSpokenFault = "";
+function maybeSpeak(faults) {
+  if (!faults.length) return;
+  const now = Date.now();
+  const key = faults[0];
+  if (now - lastSpokenAt < 3200 && key === lastSpokenFault) return;
+  lastSpokenAt = now; lastSpokenFault = key;
+  speak(key);
+}
+
+function updateHud(faults, primaryAngle) {
+  const bad = faults.length > 0;
+  if (bad) {
+    warn.textContent = "⚠ " + faults[0].toUpperCase();
+    warn.style.display = "block";
+    statusEl.textContent = "ADJUST";
+    statusEl.className = "v status-bad";
+    maybeSpeak(faults);
+  } else {
+    warn.style.display = "none";
+    statusEl.textContent = hasStarted ? "OPTIMAL" : "READY";
+    statusEl.className = "v status-ok";
+  }
+  repsEl.textContent = reps;
+  if (formScores.length) {
+    const avg = Math.round(formScores.reduce((a,b)=>a+b,0)/formScores.length);
+    formEl.textContent = avg + "%";
+    formEl.style.color = avg > 80 ? "#4ADE80" : avg > 60 ? "#22D3EE" : "#F43F5E";
+  }
+}
+
+function postToRN(payload) {
+  try {
+    if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+    else window.parent && window.parent.postMessage(JSON.stringify(payload), "*");
+  } catch (e) {}
+}
+
+function onResults(results) {
+  loading.style.display = "none";
+  hasStarted = true;
+  canvas.width = video.videoWidth || window.innerWidth;
+  canvas.height = video.videoHeight || window.innerHeight;
+  if (!results.poseLandmarks) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    warn.style.display = "none";
+    statusEl.textContent = "NO POSE";
+    statusEl.className = "v";
+    statusEl.style.color = "#9C97B8";
+    return;
+  }
+  const lm = results.poseLandmarks;
+  const { primaryAngle, faults, badJoints } = analyze(lm);
+  const repCompleted = countRep(primaryAngle);
+  if (repCompleted) {
+    const score = faults.length ? 55 + Math.random() * 15 : 85 + Math.random() * 12;
+    formScores.push(Math.round(score));
+    sessionData.push({ rep: reps, score: Math.round(score), faults: [...faults] });
+    if (!faults.length) speak("Good rep");
+    postToRN({ event: "rep", reps, score: Math.round(score), faults });
+  }
+  drawSkeleton(lm, faults, badJoints);
+  updateHud(faults, primaryAngle);
+}
+
+async function start() {
+  if (loadMsg) loadMsg.textContent = "LOADING AI MODEL...";
+
+  // Suppress camera_utils alert dialog on error — show our own UI instead
+  window.alert = function(msg) {
+    if (loadMsg) { loadMsg.style.color = "#F43F5E"; loadMsg.textContent = String(msg); loading.style.display = "flex"; }
+    postToRN({ event: "error", message: String(msg) });
+  };
+
+  try {
+    const pose = new Pose({
+      locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/${f}`,
+    });
+    pose.setOptions({
+      modelComplexity: 1, smoothLandmarks: true,
+      enableSegmentation: false, smoothSegmentation: false,
+      minDetectionConfidence: 0.5, minTrackingConfidence: 0.5,
+    });
+    pose.onResults(onResults);
+
+    // Let Camera class handle getUserMedia — don't call it manually
+    let announced = false;
+    const camera = new Camera(video, {
+      onFrame: async () => {
+        if (!announced) {
+          announced = true;
+          loading.style.display = "none";
+          postToRN({ event: "ready" });
+          speak("Camera ready");
+        }
+        await pose.send({ image: video });
+      },
+      width: 640, height: 480,
+    });
+    camera.start();
+  } catch (err) {
+    if (loadMsg) { loadMsg.style.color = "#F43F5E"; loadMsg.textContent = String(err); }
+    postToRN({ event: "error", message: String(err) });
+  }
+}
+
+window.addEventListener("message", (e) => {
+  try {
+    const d = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+    if (d?.exercise) currentExercise = d.exercise;
+    if (typeof d?.ghost === "boolean") ghost = d.ghost;
+    if (d?.action === "reset") { reps = 0; formScores = []; sessionData = []; }
+    if (d?.action === "end") {
+      const avg = formScores.length ? Math.round(formScores.reduce((a,b)=>a+b,0)/formScores.length) : 0;
+      postToRN({ event: "end", reps, avg_score: avg, scores: formScores, data: sessionData });
+    }
+  } catch {}
+});
+document.addEventListener("message", (e) => window.dispatchEvent(new MessageEvent("message", { data: e.data })));
+
+start();
+</script>
+</body>
+</html>
+<style>
+  html,body{margin:0;padding:0;background:#0B0B14;color:#F1F0F9;font-family:system-ui,-apple-system,sans-serif;overflow:hidden;}
+  #wrap{position:relative;width:100vw;height:100vh;overflow:hidden;background:#0B0B14;}
+  video,canvas{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);}
+  #warn{
+    position:absolute;top:60px;left:50%;transform:translateX(-50%);
+    background:#F43F5E;color:#0B0B14;padding:10px 18px;border-radius:999px;
+    font-weight:800;letter-spacing:1px;font-size:14px;display:none;
+    box-shadow:0 0 30px rgba(244,63,94,0.8);z-index:10;
+  }
+  #hud{
+    position:absolute;bottom:16px;left:16px;right:16px;
+    background:rgba(19,18,38,0.85);border:1px solid rgba(139,92,246,0.4);
+    border-radius:20px;padding:12px 16px;
+    display:flex;justify-content:space-around;align-items:center;z-index:10;
+    backdrop-filter:blur(10px);
+  }
+  .m{text-align:center}
+  .l{font-size:10px;letter-spacing:2px;color:#9C97B8;margin-bottom:2px;}
+  .v{font-size:24px;font-weight:800;color:#F1F0F9;}
+  .status-ok{color:#4ADE80 !important}
+  .status-bad{color:#F43F5E !important}
+  #loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;z-index:20;background:#0B0B14;}
+  .spinner{width:40px;height:40px;border:3px solid rgba(139,92,246,0.3);border-top-color:#22D3EE;border-radius:50%;animation:spin 1s linear infinite;}
+  @keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <video id="v" playsinline autoplay muted></video>
+  <canvas id="c"></canvas>
+  <div id="warn"></div>
+  <div id="hud">
+    <div class="m"><div class="l">REPS</div><div class="v" id="reps">0</div></div>
+    <div class="m"><div class="l">FORM</div><div class="v" id="form">--</div></div>
+    <div class="m"><div class="l">STATUS</div><div class="v status-ok" id="status">INIT</div></div>
+  </div>
+  <div id="loading"><div class="spinner"></div><div id="loadMsg" style="font-size:12px;letter-spacing:2px;color:#9C97B8;text-align:center;padding:0 20px">LOADING POSE ENGINE</div></div>
+</div>
+
+<script>
+window.onerror = function(msg, url, line) {
+  try {
+    var lm = document.getElementById("loadMsg");
+    if (lm) lm.textContent = "JS Error: " + msg + " (line " + line + ")";
+    if (window.ReactNativeWebView) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ event: "error", message: String(msg) }));
+    }
+  } catch (e) {}
+};
+function loadScript(src) {
+  return new Promise(function(resolve, reject) {
+    var s = document.createElement("script");
+    s.src = src;
+    s.crossOrigin = "anonymous";
+    s.onload = resolve;
+    s.onerror = function() { reject(new Error("Failed to load " + src)); };
+    document.head.appendChild(s);
+  });
+}
 // Exercise rules — angle thresholds
 const EXERCISE_RULES = {
   sq: { name: "Squat", primaryJoint: "knee", depthMin: 70, depthMax: 110 },
@@ -74,6 +456,7 @@ const repsEl = document.getElementById("reps");
 const formEl = document.getElementById("form");
 const statusEl = document.getElementById("status");
 const loading = document.getElementById("loading");
+const loadMsg = document.getElementById("loadMsg");
 
 function angle(a, b, c) {
   // angle at b in degrees between a-b-c
@@ -251,12 +634,20 @@ function drawSkeleton(lm, faults, badJoints) {
 
 function speak(text) {
   try {
-    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.rate = 1.05; u.pitch = 1.0; u.volume = 0.9;
-    window.speechSynthesis.speak(u);
+    // Send to React Native for native TTS (Android/iOS WebView)
+    if (window.ReactNativeWebView) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ event: "speak", text }));
+      return;
+    }
+    // Browser SpeechSynthesis (Web)
+    if (window.speechSynthesis && window.SpeechSynthesisUtterance) {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 1.05; u.pitch = 1.0; u.volume = 0.9;
+      window.speechSynthesis.speak(u);
+    }
   } catch (e) {}
+}
 }
 
 let lastSpokenAt = 0, lastSpokenFault = "";
@@ -310,6 +701,9 @@ function onResults(results) {
     const score = faults.length ? 55 + Math.random() * 15 : 85 + Math.random() * 12;
     formScores.push(Math.round(score));
     sessionData.push({ rep: reps, score: Math.round(score), faults: [...faults] });
+    if (!faults.length) {
+      speak("Good rep");
+    }
     postToRN({ event: "rep", reps, score: Math.round(score), faults });
   }
   drawSkeleton(lm, faults, badJoints);
@@ -323,32 +717,52 @@ function postToRN(payload) {
   } catch (e) {}
 }
 
-const pose = new Pose({
-  locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/${f}`,
-});
-pose.setOptions({
-  modelComplexity: 1, smoothLandmarks: true,
-  enableSegmentation: false, smoothSegmentation: false,
-  minDetectionConfidence: 0.5, minTrackingConfidence: 0.5,
-});
-pose.onResults(onResults);
+let pose = null;
 
 async function start() {
   try {
+    if (loadMsg) loadMsg.textContent = "CHECKING CAMERA...";
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error("Camera API unavailable (requires HTTPS or localhost)");
+    }
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
       audio: false
     });
     video.srcObject = stream;
+    if (loadMsg) loadMsg.textContent = "STARTING VIDEO...";
     await video.play();
-    const camera = new Camera(video, {
-      onFrame: async () => { await pose.send({ image: video }); },
-      width: 640, height: 480,
-    });
-    camera.start();
+
+    // Hide full-screen blocker so camera feed is visible immediately while MediaPipe loads
+    loading.style.display = "none";
+    statusEl.textContent = "AI INIT";
     postToRN({ event: "ready" });
+    speak("Camera ready");
+
+    await loadScript("https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/pose.js");
+    if (typeof Pose === "undefined") {
+      throw new Error("MediaPipe Pose script failed to load from CDN");
+    }
+    pose = new Pose({
+      locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/${f}`,
+    });
+    pose.setOptions({
+      modelComplexity: 1, smoothLandmarks: true,
+      enableSegmentation: false, smoothSegmentation: false,
+      minDetectionConfidence: 0.5, minTrackingConfidence: 0.5,
+    });
+    pose.onResults(onResults);
+
+    async function frameLoop() {
+      if (video.readyState >= 2 && pose) {
+        try { await pose.send({ image: video }); } catch (e) {}
+      }
+      requestAnimationFrame(frameLoop);
+    }
+    requestAnimationFrame(frameLoop);
   } catch (err) {
-    loading.innerHTML = '<div style="padding:20px;text-align:center;color:#F43F5E">Camera permission required</div>';
+    loading.style.display = "flex";
+    loading.innerHTML = '<div style="padding:20px;text-align:center;color:#F43F5E">Camera / Pose error<br/><span style="font-size:11px;color:#9C97B8">' + String(err) + '</span></div>';
     postToRN({ event: "error", message: String(err) });
   }
 }

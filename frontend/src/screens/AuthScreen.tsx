@@ -31,25 +31,18 @@ export default function AuthScreen() {
   };
 
   const googleSignIn = async () => {
-    setErr(""); setLoading(true);
+    setErr("");
+    // Google OAuth via Emergent requires a deployed environment.
+    // In local/Expo Go development use email + password instead.
+    if (Platform.OS !== "web") {
+      setErr("Google sign-in is not available in Expo Go. Please use email & password.");
+      return;
+    }
+    setLoading(true);
     try {
-      if (Platform.OS === "web") {
-        const w: any = window;
-        const redirect = w.location.origin + "/";
-        w.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirect)}`;
-        return;
-      }
-      const redirect = Linking.createURL("auth");
-      const url = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirect)}`;
-      const result = await WebBrowser.openAuthSessionAsync(url, redirect);
-      if (result.type === "success" && result.url) {
-        const parsed = new URL(result.url.replace("#", "?"));
-        const sid = parsed.searchParams.get("session_id");
-        if (sid) await googleLogin(sid);
-        else setErr("No session returned");
-      } else if (result.type !== "cancel") {
-        setErr("Google sign-in failed");
-      }
+      const w: any = window;
+      const redirect = w.location.origin + "/";
+      w.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirect)}`;
     } catch (e: any) { setErr(e.message || "Google sign-in failed"); }
     setLoading(false);
   };
@@ -103,11 +96,16 @@ export default function AuthScreen() {
                 <View style={styles.dividerLine} />
               </View>
 
-              <Pressable onPress={googleSignIn} style={styles.googleBtn} testID="auth-google" disabled={loading}>
+              <Pressable onPress={googleSignIn} style={[styles.googleBtn, Platform.OS !== "web" && styles.googleBtnDisabled]} testID="auth-google" disabled={loading}>
                 <View style={styles.googleG}>
                   <Text style={{ fontWeight: "900", fontSize: 16, color: "#fff" }}>G</Text>
                 </View>
-                <Text style={styles.googleTxt}>Continue with Google</Text>
+                <View>
+                  <Text style={styles.googleTxt}>Continue with Google</Text>
+                  {Platform.OS !== "web" && (
+                    <Text style={{ color: colors.textDim, fontSize: 10, textAlign: "center" }}>Use email & password on mobile</Text>
+                  )}
+                </View>
               </Pressable>
 
               <Pressable onPress={() => setMode(mode === "login" ? "signup" : "login")} style={{ marginTop: spacing.lg, alignItems: "center" }} testID="auth-toggle">
@@ -176,6 +174,9 @@ const styles = StyleSheet.create({
     paddingVertical: 14, borderRadius: radius.xxl,
     backgroundColor: "rgba(240,240,255,0.06)",
     borderWidth: 1, borderColor: "rgba(139,92,246,0.35)",
+  },
+  googleBtnDisabled: {
+    opacity: 0.5,
   },
   googleG: {
     width: 22, height: 22, borderRadius: 4, alignItems: "center", justifyContent: "center",

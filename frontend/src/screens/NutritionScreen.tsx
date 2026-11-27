@@ -341,7 +341,7 @@ export default function NutritionScreen() {
             <View style={styles.grabber} />
             <H2 style={{ marginBottom: 6 }}>Your goal</H2>
             <Text style={{ color: colors.textDim, marginBottom: spacing.lg, fontSize: 12 }}>
-              We'll recalculate your calorie + macro targets from your body stats using Katch-McArdle.
+              We&apos;ll recalculate your calorie + macro targets from your body stats using Katch-McArdle.
             </Text>
             {[
               { id: "cut", label: "Cutting", desc: "Lose fat (TDEE − 500)" },
@@ -373,7 +373,7 @@ export default function NutritionScreen() {
             <Ionicons name="warning" size={32} color={colors.red} style={{ alignSelf: "center", marginBottom: 8 }} />
             <H2 style={{ textAlign: "center", marginBottom: 8 }}>Remove meal?</H2>
             <Text style={{ color: colors.textDim, textAlign: "center", marginBottom: spacing.lg }}>
-              {confirmDelete?.name} ({confirmDelete?.calories} kcal){"\n"}will be removed from today's log.
+              {confirmDelete?.name} ({confirmDelete?.calories} kcal){"\n"}will be removed from today&apos;s log.
             </Text>
             <NeoButton label="Remove" icon="trash" onPress={doDelete} testID="confirm-delete" />
             <GhostButton label="Cancel" onPress={() => setConfirmDelete(null)} style={{ marginTop: 8 }} testID="cancel-delete" />

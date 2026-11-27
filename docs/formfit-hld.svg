@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1289" viewBox="0 0 1800 1450" role="img" aria-labelledby="title desc">
+  <title id="title">FormFit High-Level Design</title>
+  <desc id="desc">Architecture diagram showing the user and Expo client, client-side MediaPipe pose engine, FastAPI backend, MongoDB, and external AI, OAuth, and CDN services.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L10,5 L0,10 z" fill="#52616b" />
+    </marker>
+    <marker id="arrowStart" markerWidth="10" markerHeight="10" refX="2" refY="5" orient="auto" markerUnits="strokeWidth">
+      <path d="M10,0 L0,5 L10,10 z" fill="#52616b" />
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #18252d; }
+      .title { font-size: 30px; font-weight: 700; }
+      .subtitle { font-size: 15px; fill: #586873; }
+      .heading { font-size: 19px; font-weight: 700; }
+      .body { font-size: 14px; fill: #41515b; }
+      .small { font-size: 12px; fill: #52616b; }
+      .section { font-size: 21px; font-weight: 700; fill: #147d72; }
+      .panel-title { font-size: 17px; font-weight: 700; fill: #147d72; }
+      .panel-copy { font-size: 15px; fill: #33434d; }
+      .mono { font-family: Consolas, "Courier New", monospace; font-size: 14px; fill: #33434d; }
+      .box { stroke-width: 2; rx: 12; }
+      .panel { fill: #ffffff; stroke: #b8d5cf; stroke-width: 1.6; rx: 10; }
+      .flow { fill: none; stroke: #52616b; stroke-width: 2.2; marker-end: url(#arrow); }
+      .flow-both { fill: none; stroke: #52616b; stroke-width: 2.2; marker-start: url(#arrowStart); marker-end: url(#arrow); }
+      .label-bg { fill: #f6f8f9; }
+    </style>
+  </defs>
+
+  <rect width="1800" height="1450" fill="#f6f8f9" />
+  <text class="title" x="55" y="58">FORMFIT | SYSTEM HIGH-LEVEL DESIGN</text>
+  <text class="subtitle" x="55" y="88">One-page architecture, requirements and API overview | Current implementation with proposed quality targets</text>
+  <rect x="1490" y="38" width="255" height="42" rx="8" fill="#e5f2ee" stroke="#138b8b" stroke-width="1.5" />
+  <text class="small" x="1617" y="64" text-anchor="middle">EXPO 54 · FASTAPI · MONGODB</text>
+
+  <!-- Requirements overview -->
+  <rect class="panel" x="55" y="130" width="820" height="245" />
+  <text class="panel-title" x="82" y="166">1. FUNCTIONAL REQUIREMENTS</text>
+  <text class="panel-copy" x="82" y="205">• Register / sign in with email or Google; manage profile and goals.</text>
+  <text class="panel-copy" x="82" y="239">• Browse exercise library and splits; record workouts and history.</text>
+  <text class="panel-copy" x="82" y="273">• Check exercise form using camera pose, warnings, rep count and score.</text>
+  <text class="panel-copy" x="82" y="307">• Log meals, macros and water; scan a meal photo and edit estimates.</text>
+  <text class="panel-copy" x="82" y="341">• Track recovery, fitness score, analytics, achievements and coach chat.</text>
+
+  <rect class="panel" x="925" y="130" width="820" height="245" />
+  <text class="panel-title" x="952" y="166">2. NON-FUNCTIONAL REQUIREMENTS</text>
+  <text class="panel-copy" x="952" y="205">• Security: bcrypt passwords, JWT auth, owner-scoped data; HTTPS in production.</text>
+  <text class="panel-copy" x="952" y="239">• Privacy: pose runs in the client; meal photos and coach prompts go to AI.</text>
+  <text class="panel-copy" x="952" y="273">• Proposed targets: API p95 &lt; 2 sec; pose analysis at least 15 FPS.</text>
+  <text class="panel-copy" x="952" y="307">• Proposed availability: 99.5% monthly for a pilot; not yet measured.</text>
+  <text class="panel-copy" x="952" y="341">• Capacity and device compatibility require load and device testing.</text>
+
+  <text class="section" x="55" y="418">3. HIGH-LEVEL ARCHITECTURE</text>
+  <text class="subtitle" x="445" y="418">Client-side camera analysis · single FastAPI application · MongoDB persistence</text>
+
+  <g transform="translate(150,300)">
+
+  <!-- Main request and persistence path -->
+  <rect class="box" x="55" y="210" width="180" height="120" fill="#ffffff" stroke="#9aa8b1" />
+  <circle cx="145" cy="246" r="15" fill="#e6edf0" />
+  <path d="M120 293c2-18 12-27 25-27s23 9 25 27" fill="none" stroke="#52616b" stroke-width="4" stroke-linecap="round" />
+  <text class="heading" x="145" y="318" text-anchor="middle">User</text>
+
+  <rect class="box" x="330" y="185" width="320" height="170" fill="#eaf4f5" stroke="#138b8b" />
+  <text class="heading" x="490" y="226" text-anchor="middle">FormFit App</text>
+  <text class="body" x="490" y="255" text-anchor="middle">React Native + Expo Router</text>
+  <text class="body" x="490" y="279" text-anchor="middle">iOS · Android · Web</text>
+  <text class="small" x="490" y="319" text-anchor="middle">Screens, auth state and API client</text>
+
+  <rect class="box" x="760" y="185" width="340" height="170" fill="#eaf0f8" stroke="#3973a8" />
+  <text class="heading" x="930" y="226" text-anchor="middle">FastAPI Backend</text>
+  <text class="body" x="930" y="255" text-anchor="middle">REST API · validation · JWT auth</text>
+  <text class="body" x="930" y="279" text-anchor="middle">business logic · AI service calls</text>
+  <text class="small" x="930" y="319" text-anchor="middle">Serves the pose page and owns persistence</text>
+
+  <rect class="box" x="1210" y="205" width="235" height="130" fill="#f1f3e8" stroke="#879443" />
+  <ellipse cx="1327.5" cy="229" rx="66" ry="13" fill="#e0e6ca" stroke="#879443" stroke-width="2" />
+  <path d="M1261.5 229v63c0 8 29.5 15 66 15s66-7 66-15v-63" fill="#f1f3e8" stroke="#879443" stroke-width="2" />
+  <path d="M1261.5 260c0 8 29.5 15 66 15s66-7 66-15" fill="none" stroke="#879443" stroke-width="2" />
+  <text class="heading" x="1327" y="320" text-anchor="middle">MongoDB</text>
+  <text class="small" x="1327" y="347" text-anchor="middle">Profiles and fitness records</text>
+
+  <path class="flow" d="M235 270H320" />
+  <text class="small" x="277" y="255" text-anchor="middle">uses</text>
+  <path class="flow" d="M650 270H750" />
+  <rect class="label-bg" x="653" y="230" width="94" height="34" rx="5" />
+  <text class="small" x="700" y="244" text-anchor="middle">HTTP(S) JSON</text>
+  <text class="small" x="700" y="258" text-anchor="middle">Bearer JWT</text>
+  <path class="flow-both" d="M1100 270H1200" />
+  <rect class="label-bg" x="1104" y="230" width="90" height="32" rx="5" />
+  <text class="small" x="1149" y="250" text-anchor="middle">read / write</text>
+
+  <!-- Client-side pose component -->
+  <rect class="box" x="330" y="505" width="320" height="160" fill="#fff3e5" stroke="#c77a25" />
+  <text class="heading" x="490" y="548" text-anchor="middle">Pose Engine</text>
+  <text class="body" x="490" y="577" text-anchor="middle">MediaPipe Pose in WebView / iframe</text>
+  <text class="body" x="490" y="602" text-anchor="middle">Landmarks, exercise rules and rep count</text>
+  <text class="small" x="490" y="638" text-anchor="middle">Camera stream stays in WebView / iframe</text>
+
+  <rect class="box" x="55" y="530" width="180" height="115" fill="#ffffff" stroke="#9aa8b1" />
+  <text class="heading" x="145" y="574" text-anchor="middle">MediaPipe CDN</text>
+  <text class="body" x="145" y="602" text-anchor="middle">Pose libraries</text>
+  <text class="small" x="145" y="625" text-anchor="middle">Loaded by pose page</text>
+
+  <path class="flow-both" d="M490 365V495" />
+  <rect class="label-bg" x="500" y="408" width="145" height="43" rx="5" />
+  <text class="small" x="572" y="426" text-anchor="middle">camera access / controls</text>
+  <text class="small" x="572" y="442" text-anchor="middle">pose results</text>
+  <path class="flow" d="M235 588H320" />
+
+  <path class="flow" d="M850 365V430H650V495" />
+  <rect class="label-bg" x="680" y="401" width="155" height="32" rx="5" />
+  <text class="small" x="757" y="421" text-anchor="middle">GET /api/pose-view</text>
+
+  <!-- External services -->
+  <rect class="box" x="770" y="530" width="300" height="135" fill="#f9e9e5" stroke="#bd6653" />
+  <text class="heading" x="920" y="573" text-anchor="middle">Anthropic API</text>
+  <text class="body" x="920" y="603" text-anchor="middle">Food photo estimates</text>
+  <text class="body" x="920" y="627" text-anchor="middle">AI coach responses</text>
+  <path class="flow" d="M970 365V520" />
+  <rect class="label-bg" x="978" y="419" width="120" height="47" rx="5" />
+  <text class="small" x="1038" y="438" text-anchor="middle">image / prompt</text>
+  <text class="small" x="1038" y="454" text-anchor="middle">server-side call</text>
+
+  <rect class="box" x="1190" y="530" width="255" height="135" fill="#f3ebf5" stroke="#866399" />
+  <text class="heading" x="1317" y="573" text-anchor="middle">Managed OAuth</text>
+  <text class="body" x="1317" y="603" text-anchor="middle">Google sign-in</text>
+  <text class="small" x="1317" y="627" text-anchor="middle">Redirect + session exchange</text>
+  <path class="flow-both" d="M1050 365V440H1317V520" />
+  <rect class="label-bg" x="1100" y="408" width="190" height="34" rx="5" />
+  <text class="small" x="1195" y="430" text-anchor="middle">OAuth session exchange</text>
+
+  <path class="flow-both" d="M630 185H700V125H1470V595H1455" />
+  <rect class="label-bg" x="865" y="135" width="300" height="34" rx="5" />
+  <text class="small" x="1015" y="157" text-anchor="middle">Browser redirect + returned session ID</text>
+
+  <text class="small" x="55" y="755">Form inference runs in the client-side WebView / iframe. The backend stores summaries and logs, not the camera stream.</text>
+  <text class="small" x="55" y="780">Meal photos go to Anthropic; coach prompts do so only with a valid key, otherwise the backend uses its local fallback.</text>
+  </g>
+
+  <!-- API and deployment overview -->
+  <rect class="panel" x="55" y="1125" width="1085" height="255" />
+  <text class="panel-title" x="82" y="1162">4. API GROUPS (ALL ROUTES UNDER /api)</text>
+  <text class="mono" x="82" y="1202">Auth / profile:       /auth/*, /profile</text>
+  <text class="mono" x="82" y="1238">Exercises / plans:    /exercises, /splits</text>
+  <text class="mono" x="82" y="1274">Training / form:      /workouts, /form-check</text>
+  <text class="mono" x="590" y="1202">Nutrition:            /nutrition/*</text>
+  <text class="mono" x="590" y="1238">Recovery / progress:  /recovery, /fitness-score,</text>
+  <text class="mono" x="590" y="1262">                      /analytics/*, /achievements</text>
+  <text class="mono" x="590" y="1300">Coach / pose:          /coach/*, /pose-view</text>
+
+  <rect class="panel" x="1170" y="1125" width="575" height="255" />
+  <text class="panel-title" x="1197" y="1162">5. HARDWARE / SOFTWARE</text>
+  <text class="panel-copy" x="1197" y="1200">• Client: iOS / Android / Web; camera and network required.</text>
+  <text class="panel-copy" x="1197" y="1232">• Runtime: Expo SDK 54, React Native, FastAPI / Python.</text>
+  <text class="panel-copy" x="1197" y="1264">• Data: MongoDB; AI and OAuth are external dependencies.</text>
+  <text class="panel-copy" x="1197" y="1296">• Server pilot starting point: 2 vCPU / 4 GB RAM; no GPU.</text>
+  <text class="small" x="1197" y="1334">Sizing and performance are recommendations, not tested limits.</text>
+</svg>

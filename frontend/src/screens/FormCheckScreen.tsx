@@ -1,13 +1,15 @@
-import React, { useEffect, useRef, useState } from "react";
-import { View, Text, StyleSheet, Pressable, Platform, ScrollView } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { View, Text, StyleSheet, Pressable, Platform, ScrollView, ActivityIndicator } from "react-native";
+import * as Speech from "expo-speech";
+import { Camera } from "expo-camera";
 import { WebView } from "react-native-webview";
-import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { NeoButton, Chip } from "@/src/ui";
-import { colors, gradient, radius, spacing } from "@/src/theme";
+import { colors, radius, spacing } from "@/src/theme";
 import { api } from "@/src/api";
 
+const NativeWebView = WebView as any;
 const BACKEND = process.env.EXPO_PUBLIC_BACKEND_URL;
 
 const EXERCISE_CODES: Record<string, string> = {
@@ -37,8 +39,26 @@ export default function FormCheckScreen({ exercise, onClose }: { exercise: any; 
   const [scores, setScores] = useState<number[]>([]);
   const [warning, setWarning] = useState<string>("");
   const [ready, setReady] = useState(false);
-  const webRef = useRef<WebView>(null);
+  // Web always has camera via iframe; mobile starts null until permission resolves
+  const [camGranted, setCamGranted] = useState<boolean | null>(Platform.OS === "web" ? true : null);
+  const [loadErr, setLoadErr] = useState<string>("");
+  const [poseHtml, setPoseHtml] = useState<string | null>(null);
+  const webRef = useRef<any>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    Camera.requestCameraPermissionsAsync()
+      .then(({ status }) => setCamGranted(status === "granted"))
+      .catch(() => setCamGranted(false));
+    // Fetch pose.html from backend so we can serve it via secure baseUrl (https://localhost)
+    // This makes navigator.mediaDevices available in Android WebView
+    fetch(`${BACKEND}/api/pose-view`)
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
+      .then((html) => setPoseHtml(html))
+      .catch((e) => setLoadErr(`Cannot reach backend: ${e}`));
+    return () => { Speech.stop(); };
+  }, []);
 
   const sendCmd = (payload: any) => {
     const msg = JSON.stringify(payload);
@@ -52,34 +72,8 @@ export default function FormCheckScreen({ exercise, onClose }: { exercise: any; 
   useEffect(() => { sendCmd({ exercise: current }); }, [current]);
   useEffect(() => { sendCmd({ ghost }); }, [ghost]);
 
-  useEffect(() => {
-    if (Platform.OS !== "web") return;
-    const handler = (e: MessageEvent) => {
-      try {
-        const d = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
-        onPoseMessage(d);
-      } catch {}
-    };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
-  }, [reps, scores]);
-
-  const onPoseMessage = (d: any) => {
-    if (d?.event === "ready") setReady(true);
-    if (d?.event === "rep") {
-      setReps(d.reps);
-      const s = [...scores, d.score];
-      setScores(s);
-      setAvg(Math.round(s.reduce((a, b) => a + b, 0) / s.length));
-      setWarning(d.faults?.[0] || "");
-      setTimeout(() => setWarning(""), 2200);
-    }
-    if (d?.event === "end") {
-      finish({ reps: d.reps, avg_score: d.avg_score, scores: d.scores, data: d.data });
-    }
-  };
-
-  const finish = async (result: any) => {
+  const finish = useCallback(async (result: any) => {
+    Speech.stop();
     try {
       await api.logForm({
         exercise_id: current, rep_scores: result.scores || scores,
@@ -92,40 +86,108 @@ export default function FormCheckScreen({ exercise, onClose }: { exercise: any; 
       onClose({ workout: wo, day: { label: exercise?.name || "Session", exercises: [exercise] },
                 reps: result.reps || reps, avgScore: result.avg_score || avg,
                 scores: result.scores || scores });
-    } catch (e) { onClose(); }
-  };
+    } catch { onClose(); }
+  }, [avg, current, exercise, onClose, reps, scores]);
+
+  const onPoseMessage = useCallback((d: any) => {
+    if (d?.event === "speak" && d?.text) {
+      Speech.stop();
+      Speech.speak(String(d.text), { rate: 1.05, pitch: 1.0, volume: 0.9 });
+      return;
+    }
+    if (d?.event === "error" && d?.message) { setLoadErr(String(d.message)); return; }
+    if (d?.event === "ready") setReady(true);
+    if (d?.event === "rep") {
+      setReps(d.reps);
+      const s = [...scores, d.score];
+      setScores(s);
+      setAvg(Math.round(s.reduce((a, b) => a + b, 0) / s.length));
+      setWarning(d.faults?.[0] || "");
+      setTimeout(() => setWarning(""), 2200);
+    }
+    if (d?.event === "end") {
+      finish({ reps: d.reps, avg_score: d.avg_score, scores: d.scores, data: d.data });
+    }
+  }, [finish, scores]);
+
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const handler = (e: MessageEvent) => {
+      try { onPoseMessage(typeof e.data === "string" ? JSON.parse(e.data) : e.data); } catch {}
+    };
+    window.addEventListener("message", handler);
+    return () => window.removeEventListener("message", handler);
+  }, [onPoseMessage]);
 
   const endSession = () => sendCmd({ action: "end" });
   const poseUrl = `${BACKEND}/api/pose-view`;
 
+  const renderCamera = () => {
+    if (Platform.OS === "web") {
+      // @ts-ignore
+      return <iframe ref={iframeRef as any} src={poseUrl} allow="camera; microphone"
+        style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", border: 0 }} />;
+    }
+    if (camGranted === null) {
+      return (
+        <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", gap: 12 }]}>
+          <ActivityIndicator size="large" color={colors.cyan} />
+          <Text style={{ color: colors.textDim, fontSize: 12, letterSpacing: 1.5 }}>REQUESTING CAMERA...</Text>
+        </View>
+      );
+    }
+    if (camGranted === false) {
+      return (
+        <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", padding: spacing.xl, gap: 14 }]}>
+          <Ionicons name="videocam-off" size={48} color={colors.red} />
+          <Text style={{ color: colors.text, fontSize: 18, fontWeight: "800", textAlign: "center" }}>Camera Permission Required</Text>
+          <Text style={{ color: colors.textDim, textAlign: "center" }}>FormFit needs camera access to analyze your form.</Text>
+          <NeoButton label="Grant Camera Access" icon="camera" onPress={() =>
+            Camera.requestCameraPermissionsAsync().then(({ status }) => setCamGranted(status === "granted"))} />
+        </View>
+      );
+    }
+    if (loadErr) {
+      return (
+        <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", padding: spacing.xl, gap: 10 }]}>
+          <Ionicons name="alert-circle" size={44} color={colors.red} />
+          <Text style={{ color: colors.text, fontSize: 16, fontWeight: "800", textAlign: "center" }}>Pose Engine Error</Text>
+          <Text style={{ color: colors.textDim, fontSize: 12, textAlign: "center" }}>{loadErr}</Text>
+        </View>
+      );
+    }
+    if (!poseHtml) {
+      return (
+        <View style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center", gap: 12 }]}>
+          <ActivityIndicator size="large" color={colors.cyan} />
+          <Text style={{ color: colors.textDim, fontSize: 12, letterSpacing: 1.5 }}>LOADING POSE ENGINE...</Text>
+        </View>
+      );
+    }
+    return (
+      <NativeWebView
+        ref={webRef}
+        source={{ html: poseHtml, baseUrl: "https://localhost" }}
+        style={StyleSheet.absoluteFill}
+        allowsInlineMediaPlayback
+        mediaPlaybackRequiresUserAction={false}
+        mediaCapturePermissionGrantType="grant"
+        javaScriptEnabled
+        domStorageEnabled
+        originWhitelist={["*"]}
+        mixedContentMode="always"
+        onMessage={(ev: { nativeEvent: { data: string } }) => {
+          try { onPoseMessage(JSON.parse(ev.nativeEvent.data)); } catch {}
+        }}
+      />
+    );
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: "#04040a" }}>
-      {Platform.OS === "web" ? (
-        // @ts-ignore - iframe on web
-        <iframe
-          ref={iframeRef as any}
-          src={poseUrl}
-          allow="camera; microphone"
-          style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", border: 0 }}
-        />
-      ) : (
-        <WebView
-          ref={webRef}
-          source={{ uri: poseUrl }}
-          style={StyleSheet.absoluteFill}
-          allowsInlineMediaPlayback
-          mediaPlaybackRequiresUserAction={false}
-          javaScriptEnabled
-          domStorageEnabled
-          originWhitelist={["*"]}
-          onMessage={(ev) => {
-            try { onPoseMessage(JSON.parse(ev.nativeEvent.data)); } catch {}
-          }}
-        />
-      )}
+      {renderCamera()}
 
       <SafeAreaView style={StyleSheet.absoluteFill} pointerEvents="box-none">
-        {/* Top HUD */}
         <View style={styles.hudTop}>
           <Pressable onPress={() => onClose()} style={styles.iconBtn} testID="form-close">
             <Ionicons name="close" size={22} color={colors.text} />
@@ -139,7 +201,6 @@ export default function FormCheckScreen({ exercise, onClose }: { exercise: any; 
           </Pressable>
         </View>
 
-        {/* Exercise chips */}
         <View style={{ height: 56, marginTop: 4 }}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: spacing.lg }}>
             {CHIPS.map(c => (
@@ -148,20 +209,16 @@ export default function FormCheckScreen({ exercise, onClose }: { exercise: any; 
           </ScrollView>
         </View>
 
-        {/* Live warning banner (mirrors what the WebView shows, in case) */}
         {warning ? (
           <View style={styles.warn} testID="form-warn">
             <Ionicons name="warning" size={16} color="#0B0B14" />
-            <Text style={{ color: "#0B0B14", fontWeight: "800", marginLeft: 6, letterSpacing: 1 }}>
-              {warning.toUpperCase()}
-            </Text>
+            <Text style={{ color: "#0B0B14", fontWeight: "800", marginLeft: 6, letterSpacing: 1 }}>{warning.toUpperCase()}</Text>
           </View>
         ) : null}
 
         <View style={{ flex: 1 }} />
 
-        {/* Bottom action */}
-        <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.xl, gap: spacing.md }}>
+        <View style={{ paddingHorizontal: spacing.lg, paddingBottom: 100, gap: spacing.md }}>
           <View style={styles.metrics}>
             <View style={styles.metric}><Text style={styles.mLabel}>REPS</Text><Text style={styles.mVal}>{reps}</Text></View>
             <View style={styles.metric}><Text style={styles.mLabel}>FORM</Text><Text style={[styles.mVal, { color: avg > 75 ? colors.green : avg > 50 ? colors.cyan : colors.red }]}>{avg}%</Text></View>

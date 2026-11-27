@@ -79,10 +79,10 @@ export default function ProfileScreen({ onNavigate }: { onNavigate: (t: string) 
                 <Text style={{ color: colors.cyan, fontWeight: "700" }}>{editing ? "Save" : "Edit"}</Text>
               </Pressable>
             </View>
-            <Row label="Height (cm)" value={f.height_cm} editing={editing} onChange={(v) => setF({ ...f, height_cm: parseFloat(v) || 0 })} />
-            <Row label="Weight (kg)" value={f.weight_kg} editing={editing} onChange={(v) => setF({ ...f, weight_kg: parseFloat(v) || 0 })} />
-            <Row label="Body Fat %" value={f.body_fat_percent} editing={editing} onChange={(v) => setF({ ...f, body_fat_percent: parseFloat(v) || 0 })} />
-            <Row label="Age" value={f.age} editing={editing} onChange={(v) => setF({ ...f, age: parseInt(v) || 0 })} />
+            <Row label="Height (cm)" value={f.height_cm} editing={editing} onChange={(v: string) => setF({ ...f, height_cm: parseFloat(v) || 0 })} />
+            <Row label="Weight (kg)" value={f.weight_kg} editing={editing} onChange={(v: string) => setF({ ...f, weight_kg: parseFloat(v) || 0 })} />
+            <Row label="Body Fat %" value={f.body_fat_percent} editing={editing} onChange={(v: string) => setF({ ...f, body_fat_percent: parseFloat(v) || 0 })} />
+            <Row label="Age" value={f.age} editing={editing} onChange={(v: string) => setF({ ...f, age: parseInt(v) || 0 })} />
             {editing && (
               <View style={{ marginTop: spacing.md }}>
                 <Text style={styles.fieldLabel}>SEX</Text>
@@ -126,13 +126,13 @@ function Row({ label, value, editing, onChange }: any) {
       <Text style={{ color: colors.textDim }}>{label}</Text>
       {editing ? (
         <TextInput
-          value={String(value)}
+          value={value != null ? String(value) : ""}
           onChangeText={onChange}
           keyboardType="numeric"
           style={styles.rowInput}
         />
       ) : (
-        <Text style={{ color: colors.text, fontWeight: "700" }}>{value}</Text>
+        <Text style={{ color: colors.text, fontWeight: "700" }}>{value ?? "—"}</Text>
       )}
     </View>
   );

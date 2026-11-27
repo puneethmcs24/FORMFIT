@@ -30,7 +30,7 @@ export default function RecoveryScreen({ onBack }: { onBack: () => void }) {
           <Text style={{ color: colors.text, marginLeft: 4 }}>Back</Text>
         </Pressable>
         <H1 style={{ marginTop: 4 }}>Recovery Check-In</H1>
-        <Body dim>Calibrate today's training load</Body>
+        <Body dim>Calibrate today&apos;s training load</Body>
 
         <SectionLabel text="Soreness (1 fresh · 10 wrecked)" />
         <GlassCard>

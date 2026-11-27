@@ -76,7 +76,7 @@ export default function CoachScreen() {
               <View style={{ alignItems: "center", padding: spacing.md }}>
                 <Ionicons name="sparkles" size={32} color={colors.magenta} />
                 <H2 style={{ marginTop: 12 }}>Ask me anything</H2>
-                <Body dim style={{ textAlign: "center", marginTop: 4 }}>Form, programming, nutrition, or plateaus — I'm your training partner.</Body>
+                <Body dim style={{ textAlign: "center", marginTop: 4 }}>Form, programming, nutrition, or plateaus — I&apos;m your training partner.</Body>
               </View>
             </GlassCard>
           )}
