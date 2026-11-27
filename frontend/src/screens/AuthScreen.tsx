@@ -9,6 +9,8 @@ import { CosmicBackground, GlassCard, NeoButton, H1, Body } from "@/src/ui";
 import { colors, gradient, radius, spacing } from "@/src/theme";
 import { useAuth } from "@/src/auth";
 
+WebBrowser.maybeCompleteAuthSession();
+
 export default function AuthScreen() {
   const [mode, setMode] = useState<"login" | "signup">("login");
   const [name, setName] = useState("");
@@ -32,17 +34,34 @@ export default function AuthScreen() {
 
   const googleSignIn = async () => {
     setErr("");
-    // Google OAuth via Emergent requires a deployed environment.
-    // In local/Expo Go development use email + password instead.
-    if (Platform.OS !== "web") {
-      setErr("Google sign-in is not available in Expo Go. Please use email & password.");
-      return;
-    }
     setLoading(true);
     try {
-      const w: any = window;
-      const redirect = w.location.origin + "/";
-      w.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirect)}`;
+      if (Platform.OS === "web") {
+        // Web: redirect directly to Emergent OAuth
+        const w: any = window;
+        const redirect = w.location.origin + "/";
+        w.location.href = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirect)}`;
+        return;
+      }
+      // Mobile: open OAuth in in-app browser, capture session_id from redirect
+      const redirectUrl = Linking.createURL("auth/callback");
+      const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
+      if (result.type === "success" && result.url) {
+        const parsed = Linking.parse(result.url);
+        const sid = (parsed.queryParams?.session_id || parsed.queryParams?.["#session_id"] ||
+          Object.values(parsed.queryParams || {}).find((_, i) => Object.keys(parsed.queryParams || {})[i].includes("session_id"))) as string | undefined;
+        // Also try hash params
+        const hashMatch = result.url.match(/[#&]?session_id=([^&]+)/);
+        const sessionId = sid || (hashMatch ? hashMatch[1] : null);
+        if (sessionId) {
+          await googleLogin(sessionId);
+        } else {
+          setErr("Google sign-in failed: no session returned. Try email & password.");
+        }
+      } else if (result.type === "cancel") {
+        setErr("Google sign-in cancelled.");
+      }
     } catch (e: any) { setErr(e.message || "Google sign-in failed"); }
     setLoading(false);
   };
@@ -96,16 +115,11 @@ export default function AuthScreen() {
                 <View style={styles.dividerLine} />
               </View>
 
-              <Pressable onPress={googleSignIn} style={[styles.googleBtn, Platform.OS !== "web" && styles.googleBtnDisabled]} testID="auth-google" disabled={loading}>
+              <Pressable onPress={googleSignIn} style={styles.googleBtn} testID="auth-google" disabled={loading}>
                 <View style={styles.googleG}>
                   <Text style={{ fontWeight: "900", fontSize: 16, color: "#fff" }}>G</Text>
                 </View>
-                <View>
-                  <Text style={styles.googleTxt}>Continue with Google</Text>
-                  {Platform.OS !== "web" && (
-                    <Text style={{ color: colors.textDim, fontSize: 10, textAlign: "center" }}>Use email & password on mobile</Text>
-                  )}
-                </View>
+                <Text style={styles.googleTxt}>Continue with Google</Text>
               </Pressable>
 
               <Pressable onPress={() => setMode(mode === "login" ? "signup" : "login")} style={{ marginTop: spacing.lg, alignItems: "center" }} testID="auth-toggle">
