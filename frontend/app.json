@@ -20,7 +20,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#0B0B14"
+        "backgroundColor": "#1D3752"
       },
       "edgeToEdgeEnabled": true,
       "package": "com.emergent.appstaging.vtfis3",
@@ -43,7 +43,7 @@
           "image": "./assets/images/splash-image.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#0B0B14"
+          "backgroundColor": "#1D3752"
         }
       ],
       "expo-font",
