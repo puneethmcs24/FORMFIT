@@ -940,9 +940,9 @@ async def _gemini_generate(payload: dict) -> str:
     if _GEMINI_MODEL_CACHE:
         candidates.append(_GEMINI_MODEL_CACHE)
     candidates.extend([
-        "gemini-1.5-flash",
-        "gemini-1.5-flash-latest",
         "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
         "gemini-flash-latest",
     ])
     last_err = None
