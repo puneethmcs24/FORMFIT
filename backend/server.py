@@ -946,7 +946,7 @@ async def _gemini_generate(payload: dict) -> str:
         "gemini-flash-latest",
     ])
     last_err = None
-    async with httpx.AsyncClient(timeout=30) as h:
+    async with httpx.AsyncClient(timeout=12) as h:
         for model in candidates:
             r = await h.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={GEMINI_API_KEY}",
@@ -995,17 +995,29 @@ async def coach_chat(body: ChatReq, user=Depends(get_user)):
     # Try Gemini API first if GEMINI_API_KEY is configured, else Anthropic
     reply = None
     if GEMINI_API_KEY or (EMERGENT_LLM_KEY and EMERGENT_LLM_KEY.startswith("sk-ant-")):
-        history_docs = await db.coach_msgs.find(
+        recent_docs = await db.coach_msgs.find(
             {"user_id": user["id"], "session_id": body.session_id},
             {"_id": 0, "role": 1, "content": 1}
-        ).sort("ts", 1).to_list(20)
+        ).sort("ts", -1).to_list(16)
+        history_docs = list(reversed(recent_docs))
         system_prompt = COACH_SYSTEM + "\n\nUSER CONTEXT:\n" + ctx_str
         if GEMINI_API_KEY:
             try:
-                gem_contents = [
-                    {"role": "model" if d["role"] == "assistant" else "user", "parts": [{"text": d["content"]}]}
-                    for d in history_docs
-                ]
+                # Gemini requires strictly alternating user/model turns starting with user
+                gem_contents = []
+                for d in history_docs:
+                    role = "model" if d.get("role") == "assistant" else "user"
+                    txt = str(d.get("content") or "").strip()
+                    if not txt:
+                        continue
+                    if not gem_contents and role == "model":
+                        continue
+                    if gem_contents and gem_contents[-1]["role"] == role:
+                        gem_contents[-1]["parts"][0]["text"] += "\n" + txt
+                    else:
+                        gem_contents.append({"role": role, "parts": [{"text": txt}]})
+                if not gem_contents or gem_contents[-1]["role"] != "user":
+                    gem_contents.append({"role": "user", "parts": [{"text": body.message}]})
                 reply = await _gemini_generate({
                     "systemInstruction": {"parts": [{"text": system_prompt}]},
                     "contents": gem_contents,
